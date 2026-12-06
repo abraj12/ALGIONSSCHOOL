@@ -84,15 +84,15 @@ object NotificationChannelManager {
 
         ensureChannel(context)
 
+        val platformNotificationId = notificationId?.hashCode() ?: fallbackNotificationId.incrementAndGet()
         val tapIntent = Intent(context, MainActivity::class.java).apply {
+            action = "com.algions.schoolmanagement.OPEN_NOTIFICATION_${notificationId ?: platformNotificationId}"
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(NotificationDeepLink.EXTRA_DESTINATION, NotificationDeepLink.DESTINATION_NOTIFICATIONS)
             if (!notificationId.isNullOrBlank()) {
                 putExtra(NotificationDeepLink.EXTRA_NOTIFICATION_ID, notificationId)
             }
         }
-
-        val platformNotificationId = notificationId?.hashCode() ?: fallbackNotificationId.incrementAndGet()
         val pendingIntent = PendingIntent.getActivity(
             context,
             platformNotificationId,

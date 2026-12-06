@@ -82,4 +82,5 @@ data class AttendanceHistoryItemDto(
 data class ApiErrorBody(
     val status: Int? = null,
     val message: String? = null,
+    val error: String? = null,
 )

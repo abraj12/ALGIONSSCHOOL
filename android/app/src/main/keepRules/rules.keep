@@ -1,9 +1,18 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# AGP combines all keep rule files in src/main/keepRules for R8 release optimization.
 
-# Preserve Gson DTO fields and Retrofit service method signatures in release builds
+# Prevent R8 from repackaging classes out of original packages.
+# Prevents IllegalAccessError on package-private Kotlin multi-file facade superclasses
+# (e.g., kotlin.text.* / kotlin.sequences.*) during AndroidX Startup & WorkManager initialization.
+-dontrepackage
+
+# Preserve Gson DTO fields and Retrofit service method signatures in release builds.
 -keep class com.algions.schoolmanagement.network.** { *; }
 -keepattributes Signature,RuntimeVisibleAnnotations,AnnotationDefault
+
+# Preserve AndroidX Startup initializers, WorkManager Workers, and FCM service instantiated by reflection.
+-keepnames class * extends androidx.startup.Initializer
+-keep class * extends androidx.startup.Initializer { <init>(); }
+-keep public class com.algions.schoolmanagement.notifications.FidRegistrationWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep public class com.algions.schoolmanagement.notifications.AlgionsFirebaseMessagingService

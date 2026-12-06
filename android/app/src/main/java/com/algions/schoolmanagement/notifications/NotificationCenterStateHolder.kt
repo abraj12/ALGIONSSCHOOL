@@ -13,7 +13,10 @@ data class NotificationCenterUiState(
     val unreadCount: Long = 0L,
     val selectedFilter: NotificationFilter = NotificationFilter.ALL,
     val items: List<NotificationItem> = emptyList(),
+    val currentPage: Int = 0,
+    val totalPages: Int = 1,
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val errorMessage: String? = null,
     val isMarkingAllRead: Boolean = false,
     val selectedNotification: NotificationItem? = null,
@@ -23,10 +26,14 @@ data class NotificationCenterUiState(
     val isLoadingPreferences: Boolean = false,
     val isSavingPreferences: Boolean = false,
     val preferencesMessage: String? = null,
+    val preferencesIsError: Boolean = false,
     val capabilities: ShowcaseCapabilities = ShowcaseCapabilities(),
     val isSendingShowcaseAction: Boolean = false,
     val showcaseFeedbackMessage: String? = null,
-)
+) {
+    val hasMorePages: Boolean
+        get() = currentPage + 1 < totalPages
+}
 
 @Stable
 class NotificationCenterStateHolder(
@@ -53,12 +60,15 @@ class NotificationCenterStateHolder(
         }
         scope.launch {
             val activeFilter = state.selectedFilter
-            when (val result = repository.getNotifications(filter = activeFilter, page = 0, size = 30)) {
+            when (val result = repository.getNotifications(filter = activeFilter, page = 0, size = PAGE_SIZE)) {
                 is NetworkResult.Success -> {
                     state = state.copy(
                         items = result.data.items,
+                        currentPage = result.data.page,
+                        totalPages = result.data.totalPages.coerceAtLeast(1),
                         unreadCount = result.data.unreadCount,
                         isLoading = false,
+                        isLoadingMore = false,
                         errorMessage = null,
                     )
                 }
@@ -69,6 +79,39 @@ class NotificationCenterStateHolder(
                     }
                     state = state.copy(
                         isLoading = false,
+                        isLoadingMore = false,
+                        errorMessage = result.message,
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMore() {
+        if (state.isLoading || state.isLoadingMore || !state.hasMorePages) return
+        val nextPage = state.currentPage + 1
+        val activeFilter = state.selectedFilter
+        state = state.copy(isLoadingMore = true, errorMessage = null)
+        scope.launch {
+            when (val result = repository.getNotifications(filter = activeFilter, page = nextPage, size = PAGE_SIZE)) {
+                is NetworkResult.Success -> {
+                    val combined = (state.items + result.data.items).distinctBy { it.id }
+                    state = state.copy(
+                        items = combined,
+                        currentPage = result.data.page,
+                        totalPages = result.data.totalPages.coerceAtLeast(1),
+                        unreadCount = result.data.unreadCount,
+                        isLoadingMore = false,
+                        errorMessage = null,
+                    )
+                }
+                is NetworkResult.Error -> {
+                    if (result.isAuthExpired) {
+                        onAuthExpired()
+                        return@launch
+                    }
+                    state = state.copy(
+                        isLoadingMore = false,
                         errorMessage = result.message,
                     )
                 }
@@ -78,7 +121,7 @@ class NotificationCenterStateHolder(
 
     fun selectFilter(filter: NotificationFilter) {
         if (state.selectedFilter == filter) return
-        state = state.copy(selectedFilter = filter)
+        state = state.copy(selectedFilter = filter, currentPage = 0, totalPages = 1)
         loadInbox(showLoading = true)
     }
 
@@ -131,7 +174,7 @@ class NotificationCenterStateHolder(
 
     fun markAllAsRead() {
         if (state.isMarkingAllRead || state.unreadCount == 0L) return
-        state = state.copy(isMarkingAllRead = true)
+        state = state.copy(isMarkingAllRead = true, errorMessage = null)
         scope.launch {
             when (val result = repository.markAllRead()) {
                 is NetworkResult.Success -> {
@@ -162,7 +205,7 @@ class NotificationCenterStateHolder(
     }
 
     fun loadCapabilitiesAndPreferences() {
-        state = state.copy(isLoadingPreferences = true, preferencesMessage = null)
+        state = state.copy(isLoadingPreferences = true, preferencesMessage = null, preferencesIsError = false)
         scope.launch {
             when (val capResult = repository.getShowcaseCapabilities()) {
                 is NetworkResult.Success -> state = state.copy(capabilities = capResult.data)
@@ -176,6 +219,7 @@ class NotificationCenterStateHolder(
                     preferences = prefResult.data,
                     isLoadingPreferences = false,
                     preferencesMessage = null,
+                    preferencesIsError = false,
                 )
                 is NetworkResult.Error -> {
                     if (prefResult.isAuthExpired) {
@@ -185,6 +229,7 @@ class NotificationCenterStateHolder(
                     state = state.copy(
                         isLoadingPreferences = false,
                         preferencesMessage = prefResult.message,
+                        preferencesIsError = true,
                     )
                 }
             }
@@ -197,6 +242,7 @@ class NotificationCenterStateHolder(
             preferences = updated,
             isSavingPreferences = true,
             preferencesMessage = null,
+            preferencesIsError = false,
         )
         scope.launch {
             when (val result = repository.updatePreferences(updated)) {
@@ -204,6 +250,7 @@ class NotificationCenterStateHolder(
                     preferences = result.data,
                     isSavingPreferences = false,
                     preferencesMessage = "Preferences saved",
+                    preferencesIsError = false,
                 )
                 is NetworkResult.Error -> {
                     if (result.isAuthExpired) {
@@ -214,6 +261,7 @@ class NotificationCenterStateHolder(
                         preferences = previous,
                         isSavingPreferences = false,
                         preferencesMessage = result.message,
+                        preferencesIsError = true,
                     )
                 }
             }
@@ -339,5 +387,9 @@ class NotificationCenterStateHolder(
             unreadCount = newUnreadCount,
             selectedNotification = updatedItem,
         )
+    }
+
+    companion object {
+        const val PAGE_SIZE = 30
     }
 }

@@ -11,11 +11,6 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
-/**
- * Base URL for the Spring Boot backend, selected per build type via BuildConfig:
- * - release: https://algions-school-backend.onrender.com/ (HTTPS only)
- * - debug:   http://10.0.2.2:8080/ (or override via -PdevApiBaseUrl=...)
- */
 const val API_BASE_URL = BuildConfig.API_BASE_URL
 
 class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
@@ -35,6 +30,8 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
 
 object ApiClient {
 
+    private val sharedGson = Gson()
+
     @Volatile
     private var retrofit: Retrofit? = null
 
@@ -43,7 +40,6 @@ object ApiClient {
         if (existing != null) return existing.create(AlgionsApi::class.java)
 
         val logging = HttpLoggingInterceptor().apply {
-            // Headers only in debug builds; disabled in release.
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.BASIC
             } else {
@@ -54,7 +50,6 @@ object ApiClient {
         val client = OkHttpClient.Builder()
             .addInterceptor(AuthInterceptor(tokenStore))
             .addInterceptor(logging)
-            // Generous timeout for cold starts or slow local/mobile networks.
             .connectTimeout(60, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
@@ -63,7 +58,7 @@ object ApiClient {
         val built = Retrofit.Builder()
             .baseUrl(API_BASE_URL)
             .client(client)
-            .addConverterFactory(GsonConverterFactory.create())
+            .addConverterFactory(GsonConverterFactory.create(sharedGson))
             .build()
 
         retrofit = built
@@ -71,11 +66,30 @@ object ApiClient {
     }
 }
 
-/** Parses the backend's {status, message, timestamp} error body, if present. */
+/**
+ * Safely parses JSON `{status, message}` or `{error}` error bodies, tolerating
+ * HTML proxy responses (e.g. Render 502) and blank messages without exposing internals.
+ */
 fun okhttp3.ResponseBody?.toApiErrorMessage(fallback: String): String {
     if (this == null) return fallback
+    val raw = try {
+        this.string()
+    } catch (_: Exception) {
+        return fallback
+    }
+    if (raw.isBlank()) return fallback
+    val trimmed = raw.trimStart()
+    if (!trimmed.startsWith("{")) return fallback
+
     return try {
-        Gson().fromJson(this.charStream(), ApiErrorBody::class.java)?.message ?: fallback
+        val parsed = Gson().fromJson(trimmed, ApiErrorBody::class.java)
+        val msg = parsed?.message?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsed?.error?.trim()?.takeIf { it.isNotEmpty() }
+        if (!msg.isNullOrEmpty() && !msg.contains("http", ignoreCase = true) && !msg.contains("Exception")) {
+            msg
+        } else {
+            fallback
+        }
     } catch (_: Exception) {
         fallback
     }

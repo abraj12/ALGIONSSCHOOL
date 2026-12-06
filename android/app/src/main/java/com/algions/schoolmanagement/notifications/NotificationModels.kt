@@ -1,5 +1,6 @@
 package com.algions.schoolmanagement.notifications
 
+import com.algions.schoolmanagement.util.SchoolClock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -78,10 +79,10 @@ data class ShowcaseCapabilities(
 )
 
 object NotificationTimestampFormatter {
-    fun formatInstant(isoString: String?, zoneId: ZoneId = ZoneId.systemDefault()): String {
+    fun formatInstant(isoString: String?, zoneId: ZoneId = SchoolClock.schoolZoneId): String {
         if (isoString.isNullOrBlank()) return "Recently"
         return runCatching {
-            val formatter = DateTimeFormatter.ofPattern("MMM dd • hh:mm a", Locale.getDefault())
+            val formatter = DateTimeFormatter.ofPattern("MMM dd · hh:mm a", Locale.getDefault())
             Instant.parse(isoString).atZone(zoneId).format(formatter)
         }.getOrElse { isoString }
     }

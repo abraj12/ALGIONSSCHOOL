@@ -111,7 +111,7 @@ class AttendanceAndSecurityTests {
         // Even if an attendance row exists for an inactive student, summary/history must exclude it
         Attendance stray = new Attendance();
         stray.setStudent(inactiveStudent);
-        stray.setAttendanceDate(LocalDate.now());
+        stray.setAttendanceDate(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
         stray.setStatus(AttendanceStatus.PRESENT);
         stray.setRecordedBy(teacher);
         attendanceRepository.save(stray);
@@ -257,5 +257,21 @@ class AttendanceAndSecurityTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.alreadyMarked").value(true))
                 .andExpect(jsonPath("$.summary.present").value(1));
+
+        // Whitespace-padded QR payload trims cleanly to match student
+        LocalDate trimDate = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(4);
+        String paddedBody = "{\"qrCode\":\"  " + activeStudent.getQrCode() + "  \",\"date\":\"" + trimDate + "\"}";
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paddedBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alreadyMarked").value(false))
+                .andExpect(jsonPath("$.summary.present").value(1));
+
+        // Unsupported HTTP method returns 405 JSON instead of 500
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/classes")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isMethodNotAllowed());
     }
 }

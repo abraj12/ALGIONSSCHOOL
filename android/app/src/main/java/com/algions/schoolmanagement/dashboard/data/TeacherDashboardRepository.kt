@@ -17,20 +17,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Result of a single QR scan check-in, for the scanner screen to react to. */
-data class QrCheckInOutcome(
+/** Result of a single QR scan check-in, carrying the updated student record when known. */
+data class QrCheckInOutcome @JvmOverloads constructor(
     val studentName: String,
     val alreadyMarked: Boolean,
+    val studentRecord: StudentAttendanceRecord? = null,
 )
 
-/**
- * Teacher Dashboard Repository Interface.
- *
- * Every operation that can fail over the network returns [NetworkResult] so
- * the UI always has a calm, specific message to show instead of crashing or
- * silently doing nothing. [dashboardState] is the latest known-good snapshot
- * (kept around for offline viewing); call [refresh] to pull a fresh copy.
- */
 interface TeacherDashboardRepository {
     val dashboardState: StateFlow<DashboardUiState>
 
@@ -54,39 +47,44 @@ interface TeacherDashboardRepository {
 }
 
 /**
- * ============================================================================
- * SYNTHETIC DEMO DATA REPOSITORY -- used only by @Preview composables.
- * ============================================================================
- * NO real teacher, student, or school personal data is stored or fetched
- * here. All entries use synthetic, made-up names and roll identifiers.
- * ============================================================================
+ * Preview- and test-only repository with deterministic synthetic fixtures.
  */
 class SyntheticDemoDashboardRepository : TeacherDashboardRepository {
 
     private val initialProfile = TeacherProfile(
         id = "TCH-2026-DEMO",
         displayName = "Teacher",
-        roleTitle = "Senior Faculty",
-        department = "Department of Science & Mathematics",
-        schoolName = "Algions AI Labs Pvt Ltd School",
+        roleTitle = "TEACHER",
+        schoolName = "ALGIONS SCHOOL",
         email = "teacher@algions.edu",
-        academicTerm = "Academic Year 2026-27 • Term 2",
     )
 
     private val initialClasses = listOf(
         AssignedClass(
-            id = "CLS-10A", className = "Grade 10", section = "Section A",
-            subject = "Advanced Mathematics", studentCount = 18,
-            scheduleTime = "08:30 AM - 09:45 AM", roomNumber = "Room 204",
+            id = "CLS-10A",
+            className = "Grade 10",
+            section = "Section A",
+            subject = "Mathematics",
+            studentCount = 18,
+            scheduleTime = "Mon 08:30 - 09:45",
+            roomNumber = "Room 204",
             attendanceStatus = ClassAttendanceStatus.MARKED,
-            presentCount = 16, absentCount = 2, unmarkedCount = 0,
+            presentCount = 16,
+            absentCount = 2,
+            unmarkedCount = 0,
         ),
         AssignedClass(
-            id = "CLS-09B", className = "Grade 9", section = "Section B",
-            subject = "General Science", studentCount = 16,
-            scheduleTime = "10:15 AM - 11:30 AM", roomNumber = "Lab 2",
+            id = "CLS-09B",
+            className = "Grade 9",
+            section = "Section B",
+            subject = "General Science",
+            studentCount = 16,
+            scheduleTime = "Mon 10:15 - 11:30",
+            roomNumber = "Lab 2",
             attendanceStatus = ClassAttendanceStatus.PENDING,
-            presentCount = 0, absentCount = 0, unmarkedCount = 16,
+            presentCount = 0,
+            absentCount = 0,
+            unmarkedCount = 16,
         ),
     )
 
@@ -101,14 +99,19 @@ class SyntheticDemoDashboardRepository : TeacherDashboardRepository {
             ),
             classes = initialClasses,
             attendance = AttendanceSummaryState(
-                classesMarkedToday = 1, totalClassesToday = 2,
-                presentCount = 16, absentCount = 2, unmarkedCount = 16,
+                classesMarkedToday = 1,
+                totalClassesToday = 2,
+                presentCount = 16,
+                absentCount = 2,
+                unmarkedCount = 16,
                 lastUpdatedTime = "Just now",
             ),
             notices = listOf(
                 SchoolNotice(
-                    id = "NTC-01", title = "Quarterly Parent-Teacher Conference",
-                    category = "Academic", dateText = "Tomorrow • 10:00 AM",
+                    id = "NTC-01",
+                    title = "Quarterly Parent-Teacher Conference",
+                    category = "Academic",
+                    dateText = "Dec 06 • 10:00 AM",
                     summary = "Schedules for academic consultation slots have been shared.",
                     isImportant = true,
                 ),
@@ -149,17 +152,28 @@ class SyntheticDemoDashboardRepository : TeacherDashboardRepository {
     }
 
     override suspend fun checkInByQrCode(classId: String, qrCode: String): NetworkResult<QrCheckInOutcome> {
-        val roster = rosterFor(classId)
-        val student = roster.firstOrNull { it.id == qrCode }
-            ?: return NetworkResult.Error("This QR code does not match any student in this class.")
-        val already = student.status == StudentAttendanceStatus.PRESENT
-        val index = roster.indexOf(student)
-        roster[index] = student.copy(status = StudentAttendanceStatus.PRESENT)
-        return NetworkResult.Success(QrCheckInOutcome(student.studentName, already))
+        val list = rosterFor(classId)
+        val index = list.indexOfFirst { it.id == qrCode || "QR-${it.rollNumber}" == qrCode }
+        if (index == -1) {
+            return NetworkResult.Error("This QR code does not match any student in this class.")
+        }
+        val student = list[index]
+        val alreadyPresent = student.status == StudentAttendanceStatus.PRESENT
+        val updated = student.copy(status = StudentAttendanceStatus.PRESENT)
+        list[index] = updated
+        return NetworkResult.Success(
+            QrCheckInOutcome(
+                studentName = updated.studentName,
+                alreadyMarked = alreadyPresent,
+                studentRecord = updated,
+            ),
+        )
     }
 
     override fun getClassRoster(classId: String): List<StudentRosterItem> =
-        rosterFor(classId).map { StudentRosterItem(it.rollNumber, it.studentName, it.status.displayName) }
+        rosterFor(classId).map {
+            StudentRosterItem(it.rollNumber, it.studentName, it.status.displayName)
+        }
 
     private fun summaryFor(classId: String, records: List<StudentAttendanceRecord>): AttendanceSessionSummary {
         val cls = _dashboardState.value.classes.find { it.id == classId }

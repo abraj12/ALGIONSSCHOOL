@@ -17,7 +17,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** Step progression for the Mark Class Attendance flow */
 enum class MarkAttendanceStep {
     SELECT_CLASS,
     MARK_ROSTER,
@@ -25,15 +24,11 @@ enum class MarkAttendanceStep {
     SUBMISSION_SUCCESS,
 }
 
-/** How the teacher is taking attendance for the current roster. */
 enum class AttendanceEntryMode {
     MANUAL,
     QR_SCAN,
 }
 
-/**
- * Immutable UI State for the Mark Attendance workflow
- */
 data class MarkAttendanceUiState(
     val assignedClasses: List<AssignedClass> = emptyList(),
     val selectedClass: AssignedClass? = null,
@@ -48,6 +43,7 @@ data class MarkAttendanceUiState(
     val validationErrorMessage: String? = null,
     val networkErrorMessage: String? = null,
     val lastQrScanMessage: String? = null,
+    val lastQrScanError: Boolean = false,
     val submissionSummary: AttendanceSessionSummary? = null,
 ) {
     val totalStudents: Int
@@ -71,21 +67,22 @@ data class MarkAttendanceUiState(
     val filteredRoster: List<StudentAttendanceRecord>
         get() {
             if (searchQuery.isBlank()) return roster
-            val query = searchQuery.trim().lowercase()
+            val query = searchQuery.trim().lowercase(Locale.ROOT)
             return roster.filter { student ->
-                student.studentName.lowercase().contains(query) ||
+                student.studentName.lowercase(Locale.ROOT).contains(query) ||
                     student.rollNumber.toString().contains(query) ||
                     "#%02d".format(Locale.ROOT, student.rollNumber).contains(query) ||
-                    student.id.lowercase().contains(query)
+                    student.id.lowercase(Locale.ROOT).contains(query)
             }
         }
 }
 
-/**
- * State Holder for the interactive individual roll-call flow.
- * Manages class selection, individual status changes, search filtering,
- * Select-All with Undo, QR check-in, review validation, and backend submission.
- */
+internal fun isValidQrPayload(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.length > 128) return false
+    return trimmed.none { ch -> ch.isISOControl() }
+}
+
 @Stable
 class MarkAttendanceStateHolder(
     initialClasses: List<AssignedClass>,
@@ -110,12 +107,20 @@ class MarkAttendanceStateHolder(
         initialClass?.let { cls -> loadClassRoster(cls) }
     }
 
+    fun updateAssignedClasses(classes: List<AssignedClass>) {
+        state = state.copy(assignedClasses = classes)
+    }
+
     fun selectClass(cls: AssignedClass) {
         state = state.copy(
             selectedClass = cls,
             currentStep = MarkAttendanceStep.MARK_ROSTER,
             searchQuery = "",
             validationErrorMessage = null,
+            networkErrorMessage = null,
+            lastQrScanMessage = null,
+            lastQrScanError = false,
+            isSubmittedLocally = false,
         )
         loadClassRoster(cls)
     }
@@ -131,6 +136,7 @@ class MarkAttendanceStateHolder(
                         roster = result.data.distinctBy { it.id },
                         canUndoSelectAll = false,
                         isLoadingRoster = false,
+                        networkErrorMessage = null,
                     )
                     preSelectAllSnapshot = null
                 }
@@ -139,7 +145,10 @@ class MarkAttendanceStateHolder(
                         onAuthExpired()
                         return@launch
                     }
-                    state = state.copy(isLoadingRoster = false, networkErrorMessage = result.message)
+                    state = state.copy(
+                        isLoadingRoster = false,
+                        networkErrorMessage = result.message,
+                    )
                 }
             }
         }
@@ -150,7 +159,11 @@ class MarkAttendanceStateHolder(
     }
 
     fun setEntryMode(mode: AttendanceEntryMode) {
-        state = state.copy(entryMode = mode, lastQrScanMessage = null)
+        state = state.copy(
+            entryMode = mode,
+            lastQrScanMessage = null,
+            lastQrScanError = false,
+        )
     }
 
     fun setSearchQuery(query: String) {
@@ -164,11 +177,19 @@ class MarkAttendanceStateHolder(
         state = state.copy(roster = updatedRoster, validationErrorMessage = null)
     }
 
-    /** Called with the raw text decoded from a scanned QR code. */
     fun checkInByQrCode(qrCode: String) {
         val classId = state.selectedClass?.id ?: return
         val normalizedCode = qrCode.trim()
         if (normalizedCode.isEmpty() || state.isSubmitting) return
+
+        if (!isValidQrPayload(normalizedCode)) {
+            state = state.copy(
+                lastQrScanMessage = "Invalid QR code format. Scan a student ID card QR code.",
+                lastQrScanError = true,
+            )
+            return
+        }
+
         if (!inFlightQrCodes.add(normalizedCode)) return
 
         scope.launch {
@@ -181,16 +202,33 @@ class MarkAttendanceStateHolder(
                         } else {
                             "${outcome.studentName} marked present."
                         }
-                        state = state.copy(lastQrScanMessage = message)
-                        // Re-sync silently so the camera preview stays mounted without flicker.
-                        state.selectedClass?.let { loadClassRoster(it, showLoading = false) }
+                        val updatedStudent = outcome.studentRecord
+                        if (updatedStudent != null && state.roster.any { it.id == updatedStudent.id }) {
+                            val updatedRoster = state.roster.map { existing ->
+                                if (existing.id == updatedStudent.id) updatedStudent else existing
+                            }
+                            state = state.copy(
+                                roster = updatedRoster,
+                                lastQrScanMessage = message,
+                                lastQrScanError = false,
+                            )
+                        } else {
+                            state = state.copy(
+                                lastQrScanMessage = message,
+                                lastQrScanError = false,
+                            )
+                            state.selectedClass?.let { loadClassRoster(it, showLoading = false) }
+                        }
                     }
                     is NetworkResult.Error -> {
                         if (result.isAuthExpired) {
                             onAuthExpired()
                             return@launch
                         }
-                        state = state.copy(lastQrScanMessage = result.message)
+                        state = state.copy(
+                            lastQrScanMessage = result.message,
+                            lastQrScanError = true,
+                        )
                     }
                 }
             } finally {
@@ -214,36 +252,53 @@ class MarkAttendanceStateHolder(
     }
 
     fun proceedToReview(): Boolean {
+        if (state.roster.isEmpty()) {
+            state = state.copy(validationErrorMessage = "No students enrolled in this class to mark.")
+            return false
+        }
         if (!state.isAllMarked) {
             val remaining = state.unmarkedCount
             state = state.copy(
-                validationErrorMessage = "$remaining student(s) still unmarked. Every student must be marked Present, Absent, or Late before reviewing.",
+                validationErrorMessage = "$remaining student(s) still unmarked. Mark every student Present, Absent, or Late before continuing.",
             )
             return false
         }
-        state = state.copy(currentStep = MarkAttendanceStep.REVIEW_SUBMIT, validationErrorMessage = null)
+        state = state.copy(
+            currentStep = MarkAttendanceStep.REVIEW_SUBMIT,
+            validationErrorMessage = null,
+            networkErrorMessage = null,
+        )
         return true
     }
 
     fun backToRoster() {
-        state = state.copy(currentStep = MarkAttendanceStep.MARK_ROSTER, validationErrorMessage = null)
+        state = state.copy(
+            currentStep = MarkAttendanceStep.MARK_ROSTER,
+            validationErrorMessage = null,
+            networkErrorMessage = null,
+        )
     }
 
     fun backToClassSelection() {
-        state = state.copy(currentStep = MarkAttendanceStep.SELECT_CLASS, validationErrorMessage = null)
+        state = state.copy(
+            currentStep = MarkAttendanceStep.SELECT_CLASS,
+            validationErrorMessage = null,
+            networkErrorMessage = null,
+            lastQrScanMessage = null,
+            lastQrScanError = false,
+        )
     }
 
     fun submitAttendance(onCompleted: (AttendanceSessionSummary) -> Unit) {
-        // Submission safety: prevent duplicate taps.
         if (state.isSubmitting || state.isSubmittedLocally) return
         val currentClass = state.selectedClass ?: return
 
         if (!state.isAllMarked) {
-            state = state.copy(validationErrorMessage = "Cannot submit: All students must be assigned a status.")
+            state = state.copy(validationErrorMessage = "Every student must be assigned a status before submitting.")
             return
         }
 
-        state = state.copy(isSubmitting = true, networkErrorMessage = null)
+        state = state.copy(isSubmitting = true, networkErrorMessage = null, validationErrorMessage = null)
 
         scope.launch {
             when (
@@ -266,16 +321,16 @@ class MarkAttendanceStateHolder(
                         onAuthExpired()
                         return@launch
                     }
-                    // Stay on the review step -- never show a success state
-                    // before the server has actually confirmed it.
-                    state = state.copy(isSubmitting = false, networkErrorMessage = result.message)
+                    state = state.copy(
+                        isSubmitting = false,
+                        networkErrorMessage = result.message,
+                    )
                 }
             }
         }
     }
 }
 
-/** Remember helper for [MarkAttendanceStateHolder] */
 @Composable
 fun rememberMarkAttendanceStateHolder(
     assignedClasses: List<AssignedClass>,

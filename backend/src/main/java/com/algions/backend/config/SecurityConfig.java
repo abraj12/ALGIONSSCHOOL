@@ -63,7 +63,8 @@ public class SecurityConfig {
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                     response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                     response.getWriter().write(
-                            "{\"status\":401,\"message\":\"Session expired or unauthorized. Please sign in again.\"}"
+                            "{\"status\":401,\"message\":\"Session expired or unauthorized. Please sign in again.\",\"timestamp\":\""
+                                    + java.time.Instant.now() + "\"}"
                     );
                 })
             )

@@ -345,7 +345,13 @@ class NotificationSystemTests {
                         .content("{\"title\":\"T\",\"summary\":\"S\",\"message\":\"M\",\"category\":\"Academic\",\"important\":false}"))
                 .andExpect(status().isForbidden());
 
-        // Preferences API works cleanly
+        // Preferences API works cleanly and rejects partial payloads
+        mockMvc.perform(put("/api/v1/notifications/preferences")
+                        .header("Authorization", "Bearer " + primaryToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pushEnabled\":false}"))
+                .andExpect(status().isBadRequest());
+
         mockMvc.perform(put("/api/v1/notifications/preferences")
                         .header("Authorization", "Bearer " + primaryToken)
                         .contentType(MediaType.APPLICATION_JSON)

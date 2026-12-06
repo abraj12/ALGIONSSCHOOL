@@ -1,7 +1,7 @@
 package com.algions.schoolmanagement.dashboard.attendance
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,12 +9,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,19 +40,14 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -58,21 +57,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.algions.schoolmanagement.dashboard.AssignedClass
 import com.algions.schoolmanagement.dashboard.AttendanceSessionSummary
 import com.algions.schoolmanagement.dashboard.ClassAttendanceStatus
@@ -80,29 +80,20 @@ import com.algions.schoolmanagement.dashboard.StudentAttendanceRecord
 import com.algions.schoolmanagement.dashboard.StudentAttendanceStatus
 import com.algions.schoolmanagement.dashboard.data.SyntheticDemoDashboardRepository
 import com.algions.schoolmanagement.dashboard.data.TeacherDashboardRepository
+import com.algions.schoolmanagement.dashboard.scanner.QrScannerScreen
+import com.algions.schoolmanagement.ui.components.AlgionsCard
+import com.algions.schoolmanagement.ui.components.AlgionsEmptyState
+import com.algions.schoolmanagement.ui.components.AlgionsErrorBanner
+import com.algions.schoolmanagement.ui.components.AlgionsLoadingState
+import com.algions.schoolmanagement.ui.components.AlgionsPrimaryButton
+import com.algions.schoolmanagement.ui.components.AlgionsSecondaryButton
+import com.algions.schoolmanagement.ui.components.AlgionsStatusTag
+import com.algions.schoolmanagement.ui.theme.AlgionsColors
+import com.algions.schoolmanagement.ui.theme.AlgionsRadius
 import com.algions.schoolmanagement.ui.theme.AlgionsSchoolManagementTheme
+import com.algions.schoolmanagement.ui.theme.AlgionsSpacing
 import kotlinx.coroutines.launch
 
-// Algions Visual Design Tokens (indigo/violet brand palette)
-private val AlgionsNavy = Color(0xFF2D1B69)
-private val AlgionsNavyLight = Color(0xFF7C5CFC)
-private val AlgionsPastelBlue = Color(0xFFEFEAFB)
-private val AlgionsPastelBlueLight = Color(0xFFF6F3FD)
-private val AlgionsSlate = Color(0xFF6B6480)
-private val AlgionsTextPrimary = Color(0xFF241B4D)
-private val AlgionsBorder = Color(0xFFE6E1F5)
-private val AlgionsScreenBackground = Color(0xFFF8F6FD)
-
-private val AlgionsGreenAccent = Color(0xFF1C8254)
-private val AlgionsGreenSoft = Color(0xFFE8F6EE)
-private val AlgionsPinkAccent = Color(0xFFE24A74)
-private val AlgionsPinkSoft = Color(0xFFFDEAF0)
-private val AlgionsAmberAccent = Color(0xFFD97706)
-private val AlgionsAmberSoft = Color(0xFFFEF3C7)
-
-/**
- * Full-screen Interactive Mark Class Attendance Workflow
- */
 @Composable
 fun MarkAttendanceFlowScreen(
     assignedClasses: List<AssignedClass>,
@@ -118,33 +109,40 @@ fun MarkAttendanceFlowScreen(
         repository = repository,
         onAuthExpired = onAuthExpired,
     )
+    LaunchedEffect(assignedClasses) {
+        stateHolder.updateAssignedClasses(assignedClasses)
+    }
+
     val state = stateHolder.state
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    fun navigateBackOneStep() {
+        when (state.currentStep) {
+            MarkAttendanceStep.SELECT_CLASS -> onDismiss()
+            MarkAttendanceStep.MARK_ROSTER -> {
+                if (initialClass != null) onDismiss() else stateHolder.backToClassSelection()
+            }
+            MarkAttendanceStep.REVIEW_SUBMIT -> if (!state.isSubmitting) stateHolder.backToRoster()
+            MarkAttendanceStep.SUBMISSION_SUCCESS -> onDismiss()
+        }
+    }
+
+    BackHandler(enabled = true) { navigateBackOneStep() }
+
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = AlgionsScreenBackground,
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+        containerColor = AlgionsColors.Background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             MarkAttendanceFlowTopBar(
                 currentStep = state.currentStep,
                 selectedClass = state.selectedClass,
-                onBack = {
-                    when (state.currentStep) {
-                        MarkAttendanceStep.SELECT_CLASS -> onDismiss()
-                        MarkAttendanceStep.MARK_ROSTER -> {
-                            if (initialClass != null) {
-                                onDismiss()
-                            } else {
-                                stateHolder.backToClassSelection()
-                            }
-                        }
-                        MarkAttendanceStep.REVIEW_SUBMIT -> stateHolder.backToRoster()
-                        MarkAttendanceStep.SUBMISSION_SUCCESS -> onDismiss()
-                    }
-                },
-                onClose = onDismiss,
+                canNavigateBack = state.currentStep != MarkAttendanceStep.SUBMISSION_SUCCESS && !state.isSubmitting,
+                onBack = ::navigateBackOneStep,
+                onClose = { if (!state.isSubmitting) onDismiss() },
             )
         },
     ) { innerPadding ->
@@ -157,15 +155,13 @@ fun MarkAttendanceFlowScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 640.dp),
+                    .widthIn(max = 680.dp),
             ) {
                 when (state.currentStep) {
                     MarkAttendanceStep.SELECT_CLASS -> {
                         ClassSelectionStepContent(
                             classes = state.assignedClasses,
-                            onClassSelected = { cls ->
-                                stateHolder.selectClass(cls)
-                            },
+                            onClassSelected = { stateHolder.selectClass(it) },
                         )
                     }
 
@@ -173,41 +169,20 @@ fun MarkAttendanceFlowScreen(
                         state.selectedClass?.let { cls ->
                             StudentRosterStepContent(
                                 selectedClass = cls,
-                                roster = state.filteredRoster,
-                                totalCount = state.totalStudents,
-                                presentCount = state.presentCount,
-                                absentCount = state.absentCount,
-                                lateCount = state.lateCount,
-                                unmarkedCount = state.unmarkedCount,
-                                searchQuery = state.searchQuery,
-                                canUndo = state.canUndoSelectAll,
-                                validationError = state.validationErrorMessage,
-                                isLoadingRoster = state.isLoadingRoster,
-                                networkErrorMessage = state.networkErrorMessage,
+                                state = state,
                                 onRetryLoad = { stateHolder.retryLoadRoster() },
-                                entryMode = state.entryMode,
                                 onEntryModeChange = { stateHolder.setEntryMode(it) },
-                                lastQrScanMessage = state.lastQrScanMessage,
                                 onQrCodeScanned = { code -> stateHolder.checkInByQrCode(code) },
                                 onSearchQueryChange = { stateHolder.setSearchQuery(it) },
-                                onStudentStatusChange = { studentId, newStatus ->
-                                    stateHolder.updateStudentStatus(studentId, newStatus)
-                                },
+                                onStudentStatusChange = { id, status -> stateHolder.updateStudentStatus(id, status) },
                                 onSelectAllPresent = {
                                     stateHolder.selectAllPresent()
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("All students marked Present. You can undo if needed.")
+                                        snackbarHostState.showSnackbar("All students marked Present.")
                                     }
                                 },
-                                onUndoSelectAll = {
-                                    stateHolder.undoSelectAll()
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Restored previous attendance statuses.")
-                                    }
-                                },
-                                onProceedToReview = {
-                                    stateHolder.proceedToReview()
-                                },
+                                onUndoSelectAll = { stateHolder.undoSelectAll() },
+                                onProceedToReview = { stateHolder.proceedToReview() },
                             )
                         }
                     }
@@ -216,13 +191,7 @@ fun MarkAttendanceFlowScreen(
                         state.selectedClass?.let { cls ->
                             ReviewAttendanceStepContent(
                                 selectedClass = cls,
-                                roster = state.roster,
-                                totalCount = state.totalStudents,
-                                presentCount = state.presentCount,
-                                absentCount = state.absentCount,
-                                lateCount = state.lateCount,
-                                isSubmitting = state.isSubmitting,
-                                validationError = state.validationErrorMessage ?: state.networkErrorMessage,
+                                state = state,
                                 onBackToEdit = { stateHolder.backToRoster() },
                                 onSubmit = {
                                     stateHolder.submitAttendance { summary ->
@@ -247,398 +216,229 @@ fun MarkAttendanceFlowScreen(
     }
 }
 
-/**
- * Flow Header / Top Bar with Navigation Affordances and Step Pill
- */
 @Composable
 private fun MarkAttendanceFlowTopBar(
     currentStep: MarkAttendanceStep,
     selectedClass: AssignedClass?,
+    canNavigateBack: Boolean,
     onBack: () -> Unit,
     onClose: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding(),
-        color = Color.White,
-        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+        color = AlgionsColors.Surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .statusBarsPadding(),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AlgionsSpacing.sm, vertical = AlgionsSpacing.sm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (currentStep != MarkAttendanceStep.SUBMISSION_SUCCESS) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (canNavigateBack) {
+                        IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
-                                tint = AlgionsNavy,
+                                tint = AlgionsColors.TextPrimary,
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
+                    } else {
+                        Spacer(modifier = Modifier.width(AlgionsSpacing.md))
                     }
-
                     Column {
                         Text(
                             text = when (currentStep) {
-                                MarkAttendanceStep.SELECT_CLASS -> "Select Class for Roll-Call"
-                                MarkAttendanceStep.MARK_ROSTER -> "Student Roll-Call"
-                                MarkAttendanceStep.REVIEW_SUBMIT -> "Review Attendance"
-                                MarkAttendanceStep.SUBMISSION_SUCCESS -> "Attendance Confirmed"
+                                MarkAttendanceStep.SELECT_CLASS -> "Select class"
+                                MarkAttendanceStep.MARK_ROSTER -> "Roll-call"
+                                MarkAttendanceStep.REVIEW_SUBMIT -> "Review & submit"
+                                MarkAttendanceStep.SUBMISSION_SUCCESS -> "Attendance saved"
                             },
-                            color = AlgionsNavy,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
+                            color = AlgionsColors.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         selectedClass?.let { cls ->
                             if (currentStep != MarkAttendanceStep.SELECT_CLASS) {
                                 Text(
-                                    text = "${cls.className} • ${cls.section} (${cls.subject})",
-                                    color = AlgionsSlate,
-                                    fontSize = 12.sp,
+                                    text = "${cls.className} · ${cls.section} · ${cls.subject}",
+                                    color = AlgionsColors.TextSecondary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
                     }
                 }
-
-                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onClose, enabled = canNavigateBack || currentStep == MarkAttendanceStep.SUBMISSION_SUCCESS) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Close",
-                        tint = AlgionsSlate,
+                        tint = AlgionsColors.TextSecondary,
                     )
                 }
             }
 
-            // Step Progress Indicator
             if (currentStep != MarkAttendanceStep.SUBMISSION_SUCCESS) {
-                Spacer(modifier = Modifier.height(10.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = AlgionsSpacing.lg, end = AlgionsSpacing.lg, bottom = AlgionsSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.xs),
                 ) {
-                    StepProgressPill(
-                        stepNumber = 1,
-                        label = "Select Class",
+                    StepPill(
+                        label = "1. Class",
                         isActive = currentStep == MarkAttendanceStep.SELECT_CLASS,
                         isCompleted = currentStep != MarkAttendanceStep.SELECT_CLASS,
                         modifier = Modifier.weight(1f),
                     )
-                    StepProgressPill(
-                        stepNumber = 2,
-                        label = "Roster",
+                    StepPill(
+                        label = "2. Roster",
                         isActive = currentStep == MarkAttendanceStep.MARK_ROSTER,
                         isCompleted = currentStep == MarkAttendanceStep.REVIEW_SUBMIT,
                         modifier = Modifier.weight(1f),
                     )
-                    StepProgressPill(
-                        stepNumber = 3,
-                        label = "Review & Submit",
+                    StepPill(
+                        label = "3. Review",
                         isActive = currentStep == MarkAttendanceStep.REVIEW_SUBMIT,
                         isCompleted = false,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
+            HorizontalDivider(color = AlgionsColors.Outline, thickness = 1.dp)
         }
     }
 }
 
 @Composable
-private fun StepProgressPill(
-    stepNumber: Int,
+private fun StepPill(
     label: String,
     isActive: Boolean,
     isCompleted: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val bg = when {
-        isActive -> AlgionsNavy
-        isCompleted -> AlgionsGreenSoft
-        else -> AlgionsPastelBlue
+        isActive -> AlgionsColors.Primary
+        isCompleted -> AlgionsColors.SuccessSoft
+        else -> AlgionsColors.SurfaceSubtle
     }
-    val contentColor = when {
-        isActive -> Color.White
-        isCompleted -> AlgionsGreenAccent
-        else -> AlgionsSlate
+    val fg = when {
+        isActive -> AlgionsColors.OnPrimary
+        isCompleted -> AlgionsColors.Success
+        else -> AlgionsColors.TextSecondary
     }
-
     Box(
         modifier = modifier
-            .background(bg, RoundedCornerShape(8.dp))
-            .padding(vertical = 5.dp, horizontal = 6.dp),
+            .background(bg, RoundedCornerShape(AlgionsRadius.sm))
+            .padding(vertical = 6.dp, horizontal = AlgionsSpacing.xs),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isCompleted) {
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(12.dp),
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-            } else {
-                Text(
-                    text = "$stepNumber.",
-                    color = contentColor,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-            }
-            Text(
-                text = label,
-                color = contentColor,
-                fontSize = 10.5.sp,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = label,
+            color = fg,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-/**
- * REQUIREMENT 1: CLASS SELECTION
- * Display assigned classes with class name, section, subject and total enrolled students.
- */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClassSelectionStepContent(
     classes: List<AssignedClass>,
     onClassSelected: (AssignedClass) -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-    ) {
-        item {
-            Text(
-                text = "Choose an Assigned Class",
-                color = AlgionsNavy,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+    if (classes.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(AlgionsSpacing.xl),
+            contentAlignment = Alignment.Center,
+        ) {
+            AlgionsEmptyState(
+                title = "No classes available",
+                message = "Classes must be assigned to your account before taking attendance.",
             )
-            Text(
-                text = "Select a class to record daily student attendance:",
-                color = AlgionsSlate,
-                fontSize = 13.sp,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
         }
+        return
+    }
 
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(AlgionsSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.md),
+    ) {
         items(classes, key = { it.id }) { assignedClass ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .clickable { onClassSelected(assignedClass) }
-                    .shadow(
-                        elevation = 2.dp,
-                        shape = RoundedCornerShape(16.dp),
-                        ambientColor = AlgionsNavy.copy(alpha = 0.04f),
-                        spotColor = AlgionsNavy.copy(alpha = 0.08f),
-                    ),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = CardDefaults.outlinedCardBorder().copy(
-                    brush = Brush.linearGradient(listOf(AlgionsBorder, AlgionsBorder)),
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+            AlgionsCard(onClick = { onClassSelected(assignedClass) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "${assignedClass.className} • ${assignedClass.section}",
-                                    color = AlgionsNavy,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                if (assignedClass.attendanceStatus == ClassAttendanceStatus.PENDING) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(AlgionsAmberSoft, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Roll-Call Pending",
-                                            color = AlgionsAmberAccent,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(AlgionsGreenSoft, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Marked Today",
-                                            color = AlgionsGreenAccent,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = assignedClass.subject,
-                                color = AlgionsSlate,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-
-                        // Enrolled Students Pill
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .background(AlgionsScreenBackground, RoundedCornerShape(10.dp))
-                                .border(1.dp, AlgionsBorder, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Groups,
-                                contentDescription = null,
-                                tint = AlgionsNavyLight,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "${assignedClass.studentCount} Students",
-                                color = AlgionsTextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${assignedClass.className} · ${assignedClass.section}",
+                            color = AlgionsColors.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = assignedClass.subject,
+                            color = AlgionsColors.TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = AlgionsBorder, thickness = 0.8.dp)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = null,
-                                tint = AlgionsSlate,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = assignedClass.scheduleTime,
-                                color = AlgionsSlate,
-                                fontSize = 11.5.sp,
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Icon(
-                                imageVector = Icons.Outlined.MeetingRoom,
-                                contentDescription = null,
-                                tint = AlgionsSlate,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = assignedClass.roomNumber,
-                                color = AlgionsSlate,
-                                fontSize = 11.5.sp,
-                            )
-                        }
-
-                        Button(
-                            onClick = { onClassSelected(assignedClass) },
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AlgionsPastelBlue,
-                                contentColor = AlgionsNavy,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Text(text = "Start Roll-Call", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    Spacer(modifier = Modifier.width(AlgionsSpacing.sm))
+                    AlgionsStatusTag(
+                        text = if (assignedClass.attendanceStatus == ClassAttendanceStatus.PENDING) "Pending" else "Marked",
+                        contentColor = if (assignedClass.attendanceStatus == ClassAttendanceStatus.PENDING) AlgionsColors.Warning else AlgionsColors.Success,
+                        backgroundColor = if (assignedClass.attendanceStatus == ClassAttendanceStatus.PENDING) AlgionsColors.WarningSoft else AlgionsColors.SuccessSoft,
+                    )
+                }
+                Spacer(modifier = Modifier.height(AlgionsSpacing.sm))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.xxs),
+                ) {
+                    SmallMeta(Icons.Outlined.Schedule, assignedClass.scheduleTime)
+                    SmallMeta(Icons.Outlined.MeetingRoom, assignedClass.roomNumber)
+                    SmallMeta(Icons.Outlined.Groups, "${assignedClass.studentCount} students")
                 }
             }
         }
     }
 }
 
-/**
- * REQUIREMENTS 2, 3, 4, 5:
- * Scrollable Student Roster, Individual Status (Present, Absent, Late),
- * Dynamic Summary, Search Filter, Select All Present with Undo.
- */
 @Composable
-private fun EntryModeTab(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .background(
-                if (selected) AlgionsNavy else Color.Transparent,
-                RoundedCornerShape(10.dp),
-            )
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.White else AlgionsSlate,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-        )
+private fun SmallMeta(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(imageVector = icon, contentDescription = null, tint = AlgionsColors.TextSecondary, modifier = Modifier.size(14.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(text = text, color = AlgionsColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudentRosterStepContent(
     selectedClass: AssignedClass,
-    roster: List<StudentAttendanceRecord>,
-    totalCount: Int,
-    presentCount: Int,
-    absentCount: Int,
-    lateCount: Int,
-    unmarkedCount: Int,
-    searchQuery: String,
-    canUndo: Boolean,
-    validationError: String?,
-    isLoadingRoster: Boolean,
-    networkErrorMessage: String?,
+    state: MarkAttendanceUiState,
     onRetryLoad: () -> Unit,
-    entryMode: AttendanceEntryMode,
     onEntryModeChange: (AttendanceEntryMode) -> Unit,
-    lastQrScanMessage: String?,
     onQrCodeScanned: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onStudentStatusChange: (String, StudentAttendanceStatus) -> Unit,
@@ -651,289 +451,204 @@ private fun StudentRosterStepContent(
             .fillMaxSize()
             .navigationBarsPadding(),
     ) {
-        // Sticky Top Summary & Search Header
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color.White,
-            shadowElevation = 2.dp,
+            color = AlgionsColors.Surface,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = AlgionsSpacing.lg, vertical = AlgionsSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.sm),
             ) {
-                // Dynamic Summary Badges (Requirement 4)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.xs),
                 ) {
-                    AttendanceSummaryPill(
-                        label = "Total",
-                        count = totalCount,
-                        accentColor = AlgionsNavy,
-                        bgColor = AlgionsPastelBlue,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AttendanceSummaryPill(
-                        label = "Present",
-                        count = presentCount,
-                        accentColor = AlgionsGreenAccent,
-                        bgColor = AlgionsGreenSoft,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AttendanceSummaryPill(
-                        label = "Absent",
-                        count = absentCount,
-                        accentColor = AlgionsPinkAccent,
-                        bgColor = AlgionsPinkSoft,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AttendanceSummaryPill(
-                        label = "Late",
-                        count = lateCount,
-                        accentColor = AlgionsAmberAccent,
-                        bgColor = AlgionsAmberSoft,
-                        modifier = Modifier.weight(1f),
-                    )
-                    AttendanceSummaryPill(
-                        label = "Unmarked",
-                        count = unmarkedCount,
-                        accentColor = if (unmarkedCount > 0) AlgionsPinkAccent else AlgionsSlate,
-                        bgColor = if (unmarkedCount > 0) AlgionsPinkSoft else AlgionsPastelBlueLight,
-                        modifier = Modifier.weight(1.2f),
-                    )
+                    SummaryCountChip("Total", state.totalStudents, AlgionsColors.TextPrimary, AlgionsColors.SurfaceSubtle, Modifier.weight(1f))
+                    SummaryCountChip("Present", state.presentCount, AlgionsColors.Success, AlgionsColors.SuccessSoft, Modifier.weight(1f))
+                    SummaryCountChip("Late", state.lateCount, AlgionsColors.Warning, AlgionsColors.WarningSoft, Modifier.weight(1f))
+                    SummaryCountChip("Absent", state.absentCount, AlgionsColors.Error, AlgionsColors.ErrorSoft, Modifier.weight(1f))
+                    SummaryCountChip("Left", state.unmarkedCount, if (state.unmarkedCount > 0) AlgionsColors.Warning else AlgionsColors.TextSecondary, AlgionsColors.SurfaceSubtle, Modifier.weight(1f))
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Manual Roll-Call vs Scan QR Code toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(AlgionsScreenBackground, RoundedCornerShape(12.dp))
+                        .background(AlgionsColors.SurfaceSubtle, RoundedCornerShape(AlgionsRadius.md))
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    EntryModeTab(
-                        label = "Manual Roll-Call",
-                        selected = entryMode == AttendanceEntryMode.MANUAL,
+                    EntryModeButton(
+                        label = "Manual",
+                        selected = state.entryMode == AttendanceEntryMode.MANUAL,
                         modifier = Modifier.weight(1f),
                         onClick = { onEntryModeChange(AttendanceEntryMode.MANUAL) },
                     )
-                    EntryModeTab(
-                        label = "Scan QR Code",
-                        selected = entryMode == AttendanceEntryMode.QR_SCAN,
+                    EntryModeButton(
+                        label = "QR scan",
+                        icon = Icons.Outlined.QrCodeScanner,
+                        selected = state.entryMode == AttendanceEntryMode.QR_SCAN,
                         modifier = Modifier.weight(1f),
                         onClick = { onEntryModeChange(AttendanceEntryMode.QR_SCAN) },
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Search Bar (Requirement 2) -- manual mode only
-                if (entryMode == AttendanceEntryMode.MANUAL) OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(
-                            text = "Search by name or roll number...",
-                            color = AlgionsSlate.copy(alpha = 0.65f),
-                            fontSize = 13.sp,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = "Search",
-                            tint = AlgionsNavyLight,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Clear,
-                                    contentDescription = "Clear",
-                                    tint = AlgionsSlate,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                if (state.entryMode == AttendanceEntryMode.MANUAL && !state.isLoadingRoster && state.roster.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search name or roll number") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Outlined.Search, contentDescription = null, tint = AlgionsColors.TextSecondary)
+                        },
+                        trailingIcon = {
+                            if (state.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(imageVector = Icons.Outlined.Clear, contentDescription = "Clear search")
+                                }
                             }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = AlgionsScreenBackground,
-                        unfocusedContainerColor = AlgionsScreenBackground,
-                        focusedBorderColor = AlgionsNavy,
-                        unfocusedBorderColor = AlgionsBorder,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Select All Present & Undo Row (Requirement 5) -- manual mode only
-                if (entryMode == AttendanceEntryMode.MANUAL) Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Students Roster (${roster.size} shown)",
-                        color = AlgionsSlate,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(AlgionsRadius.md),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AlgionsColors.Primary,
+                            unfocusedBorderColor = AlgionsColors.Outline,
+                        ),
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (canUndo) {
-                            OutlinedButton(
-                                onClick = onUndoSelectAll,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, AlgionsPinkAccent),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = AlgionsPinkAccent),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(30.dp),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "${state.filteredRoster.size} students shown",
+                            color = AlgionsColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.xs)) {
+                            if (state.canUndoSelectAll) {
+                                TextButton(
+                                    onClick = onUndoSelectAll,
+                                    modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                                ) {
+                                    Icon(imageVector = Icons.AutoMirrored.Outlined.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Undo")
+                                }
+                            }
+                            TextButton(
+                                onClick = onSelectAllPresent,
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Undo,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                )
+                                Icon(imageVector = Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(text = "Undo", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Select all present")
                             }
                         }
-
-                        Button(
-                            onClick = onSelectAllPresent,
-                            shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AlgionsPastelBlue,
-                                contentColor = AlgionsNavy,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                            modifier = Modifier.height(30.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "Select All Present", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
         }
+        HorizontalDivider(color = AlgionsColors.Outline)
 
-        // Validation Error Alert Banner
-        AnimatedVisibility(visible = validationError != null) {
-            validationError?.let { err ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AlgionsPinkSoft)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = AlgionsPinkAccent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = err,
-                            color = AlgionsPinkAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+        AnimatedVisibility(visible = state.validationErrorMessage != null) {
+            state.validationErrorMessage?.let { err ->
+                Box(modifier = Modifier.padding(horizontal = AlgionsSpacing.lg, vertical = AlgionsSpacing.xs)) {
+                    AlgionsErrorBanner(message = err)
                 }
             }
         }
 
-        // Network error banner (roster failed to load) with retry
-        AnimatedVisibility(visible = networkErrorMessage != null) {
-            networkErrorMessage?.let { err ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(AlgionsAmberSoft)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = err,
-                        color = AlgionsAmberAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
+        AnimatedVisibility(visible = state.networkErrorMessage != null && state.roster.isNotEmpty()) {
+            state.networkErrorMessage?.let { err ->
+                Box(modifier = Modifier.padding(horizontal = AlgionsSpacing.lg, vertical = AlgionsSpacing.xs)) {
+                    AlgionsErrorBanner(
+                        message = err,
+                        actionLabel = "Retry",
+                        onAction = onRetryLoad,
+                        isWarning = true,
                     )
-                    TextButton(onClick = onRetryLoad) {
-                        Text(text = "Retry", color = AlgionsNavy, fontWeight = FontWeight.Bold)
-                    }
                 }
             }
         }
 
         when {
-            isLoadingRoster -> {
+            state.isLoadingRoster -> {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator(color = AlgionsNavy)
+                    AlgionsLoadingState(message = "Loading student roster...")
                 }
             }
 
-            entryMode == AttendanceEntryMode.QR_SCAN -> {
+            state.networkErrorMessage != null && state.roster.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(AlgionsSpacing.lg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.algions.schoolmanagement.ui.components.AlgionsErrorState(
+                        title = "Could not load roster",
+                        message = state.networkErrorMessage,
+                        onRetry = onRetryLoad,
+                    )
+                }
+            }
+
+            state.roster.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(AlgionsSpacing.lg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AlgionsEmptyState(
+                        title = "No students enrolled",
+                        message = "This class does not have any active student records yet.",
+                    )
+                }
+            }
+
+            state.entryMode == AttendanceEntryMode.QR_SCAN -> {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    com.algions.schoolmanagement.dashboard.scanner.QrScannerScreen(
+                    QrScannerScreen(
                         onCodeScanned = onQrCodeScanned,
-                        statusMessage = lastQrScanMessage
-                            ?: "Scan a student's ID card QR code to mark them present",
+                        statusMessage = state.lastQrScanMessage,
+                        isErrorStatus = state.lastQrScanError,
+                        onSwitchToManual = { onEntryModeChange(AttendanceEntryMode.MANUAL) },
                     )
                 }
             }
 
             else -> {
-                // Scrollable Students Roster List
+                val filtered = state.filteredRoster
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(AlgionsSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.sm),
                 ) {
-                    if (roster.isEmpty()) {
+                    if (filtered.isEmpty()) {
                         item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 40.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "No students match '$searchQuery'",
-                                    color = AlgionsSlate,
-                                    fontSize = 13.sp,
-                                )
-                            }
+                            AlgionsEmptyState(
+                                title = "No matching students",
+                                message = "No students match \"${state.searchQuery.trim()}\".",
+                                actionLabel = "Clear search",
+                                onAction = { onSearchQueryChange("") },
+                            )
                         }
                     } else {
-                        items(roster, key = { it.id }) { student ->
+                        items(filtered, key = { it.id }) { student ->
                             StudentAttendanceItemRow(
                                 student = student,
-                                onStatusSelected = { newStatus ->
-                                    onStudentStatusChange(student.id, newStatus)
-                                },
-                                modifier = Modifier.padding(vertical = 4.dp),
+                                onStatusSelected = { onStudentStatusChange(student.id, it) },
                             )
                         }
                     }
@@ -941,43 +656,41 @@ private fun StudentRosterStepContent(
             }
         }
 
-        // Bottom Action Bar to Proceed to Review
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color.White,
-            shadowElevation = 8.dp,
+            color = AlgionsColors.Surface,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = if (unmarkedCount == 0) "All students marked" else "$unmarkedCount students pending",
-                        color = if (unmarkedCount == 0) AlgionsGreenAccent else AlgionsAmberAccent,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${selectedClass.className} (${selectedClass.section})",
-                        color = AlgionsSlate,
-                        fontSize = 11.sp,
-                    )
-                }
-
-                Button(
-                    onClick = onProceedToReview,
-                    modifier = Modifier.height(44.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (unmarkedCount == 0) AlgionsNavy else AlgionsNavy.copy(alpha = 0.5f),
-                        contentColor = Color.White,
-                    ),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = AlgionsColors.Outline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AlgionsSpacing.lg, vertical = AlgionsSpacing.md),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = "Review Attendance →", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                state.roster.isEmpty() -> "No roster to review"
+                                state.unmarkedCount == 0 -> "All ${state.totalStudents} marked"
+                                else -> "${state.unmarkedCount} unmarked"
+                            },
+                            color = if (state.isAllMarked) AlgionsColors.Success else AlgionsColors.TextPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = "${selectedClass.className} · ${selectedClass.section}",
+                            color = AlgionsColors.TextSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(AlgionsSpacing.md))
+                    AlgionsPrimaryButton(
+                        text = "Review",
+                        onClick = onProceedToReview,
+                        enabled = state.roster.isNotEmpty(),
+                    )
                 }
             }
         }
@@ -985,633 +698,413 @@ private fun StudentRosterStepContent(
 }
 
 @Composable
-private fun AttendanceSummaryPill(
+private fun EntryModeButton(
     label: String,
-    count: Int,
-    accentColor: Color,
-    bgColor: Color,
+    selected: Boolean,
     modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
 ) {
-    Box(
-        modifier = modifier
-            .background(bgColor, RoundedCornerShape(8.dp))
-            .padding(vertical = 5.dp, horizontal = 4.dp),
-        contentAlignment = Alignment.Center,
+    Surface(
+        onClick = onClick,
+        modifier = modifier.defaultMinSize(minHeight = 42.dp),
+        shape = RoundedCornerShape(AlgionsRadius.sm),
+        color = if (selected) AlgionsColors.Surface else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, AlgionsColors.Outline) else null,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = count.toString(),
-                color = accentColor,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
+        Row(
+            modifier = Modifier.padding(horizontal = AlgionsSpacing.sm, vertical = AlgionsSpacing.xs),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) AlgionsColors.Primary else AlgionsColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             Text(
                 text = label,
-                color = AlgionsSlate,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
+                color = if (selected) AlgionsColors.Primary else AlgionsColors.TextSecondary,
+                style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-/**
- * REQUIREMENT 3: INDIVIDUAL ATTENDANCE ITEM
- * Renders individual student card with selectable chips for Present, Absent, Late.
- * Selected status is clearly highlighted.
- */
+@Composable
+private fun SummaryCountChip(
+    label: String,
+    count: Int,
+    accent: Color,
+    bg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .background(bg, RoundedCornerShape(AlgionsRadius.sm))
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = count.toString(),
+            color = accent,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            color = AlgionsColors.TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun StudentAttendanceItemRow(
     student: StudentAttendanceRecord,
     onStatusSelected: (StudentAttendanceStatus) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = Brush.linearGradient(
-                listOf(
-                    when (student.status) {
-                        StudentAttendanceStatus.PRESENT -> AlgionsGreenAccent.copy(alpha = 0.35f)
-                        StudentAttendanceStatus.ABSENT -> AlgionsPinkAccent.copy(alpha = 0.35f)
-                        StudentAttendanceStatus.LATE -> AlgionsAmberAccent.copy(alpha = 0.35f)
-                        StudentAttendanceStatus.UNMARKED -> AlgionsBorder
-                    },
-                    AlgionsBorder,
-                ),
-            ),
-        ),
+    val borderColor = when (student.status) {
+        StudentAttendanceStatus.PRESENT -> AlgionsColors.Success.copy(alpha = 0.45f)
+        StudentAttendanceStatus.ABSENT -> AlgionsColors.Error.copy(alpha = 0.45f)
+        StudentAttendanceStatus.LATE -> AlgionsColors.Warning.copy(alpha = 0.45f)
+        StudentAttendanceStatus.UNMARKED -> AlgionsColors.Outline
+    }
+
+    AlgionsCard(
+        borderColor = borderColor,
+        contentPadding = PaddingValues(AlgionsSpacing.md),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Student Identity (Roll & Name)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(AlgionsColors.PrimarySoft, CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(AlgionsPastelBlue, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "#%02d".format(student.rollNumber),
-                        color = AlgionsNavy,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column {
-                    Text(
-                        text = student.studentName,
-                        color = AlgionsNavy,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "ID: ${student.shortId}",
-                        color = AlgionsSlate,
-                        fontSize = 10.5.sp,
-                    )
-                }
+                Text(
+                    text = "#%02d".format(student.rollNumber),
+                    color = AlgionsColors.Primary,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
-
-            // Selectable Status Chips: Present, Absent, Late
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                AttendanceStatusChip(
-                    statusText = "Present",
-                    isSelected = student.status == StudentAttendanceStatus.PRESENT,
-                    activeBg = AlgionsGreenAccent,
-                    activeTextColor = Color.White,
-                    onClick = { onStatusSelected(StudentAttendanceStatus.PRESENT) },
+            Spacer(modifier = Modifier.width(AlgionsSpacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = student.studentName,
+                    color = AlgionsColors.TextPrimary,
+                    style = MaterialTheme.typography.titleSmall,
                 )
-
-                AttendanceStatusChip(
-                    statusText = "Absent",
-                    isSelected = student.status == StudentAttendanceStatus.ABSENT,
-                    activeBg = AlgionsPinkAccent,
-                    activeTextColor = Color.White,
-                    onClick = { onStatusSelected(StudentAttendanceStatus.ABSENT) },
-                )
-
-                AttendanceStatusChip(
-                    statusText = "Late",
-                    isSelected = student.status == StudentAttendanceStatus.LATE,
-                    activeBg = AlgionsAmberAccent,
-                    activeTextColor = Color.White,
-                    onClick = { onStatusSelected(StudentAttendanceStatus.LATE) },
+                Text(
+                    text = student.shortId,
+                    color = AlgionsColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
-    }
-}
 
-@Composable
-private fun AttendanceStatusChip(
-    statusText: String,
-    isSelected: Boolean,
-    activeBg: Color,
-    activeTextColor: Color,
-    onClick: () -> Unit,
-) {
-    val bgColor by animateColorAsState(
-        targetValue = if (isSelected) activeBg else Color.Transparent,
-        label = "chip_bg",
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (isSelected) activeTextColor else AlgionsSlate,
-        label = "chip_text",
-    )
-    val borderColor = if (isSelected) activeBg else AlgionsBorder
+        Spacer(modifier = Modifier.height(AlgionsSpacing.sm))
 
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier.size(11.dp),
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-            }
-            Text(
-                text = statusText,
-                color = textColor,
-                fontSize = 11.5.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.xs),
+        ) {
+            AttendanceChoiceChip(
+                label = "Present",
+                isSelected = student.status == StudentAttendanceStatus.PRESENT,
+                activeBg = AlgionsColors.Success,
+                onClick = { onStatusSelected(StudentAttendanceStatus.PRESENT) },
+                modifier = Modifier.weight(1f),
+            )
+            AttendanceChoiceChip(
+                label = "Absent",
+                isSelected = student.status == StudentAttendanceStatus.ABSENT,
+                activeBg = AlgionsColors.Error,
+                onClick = { onStatusSelected(StudentAttendanceStatus.ABSENT) },
+                modifier = Modifier.weight(1f),
+            )
+            AttendanceChoiceChip(
+                label = "Late",
+                isSelected = student.status == StudentAttendanceStatus.LATE,
+                activeBg = AlgionsColors.Warning,
+                onClick = { onStatusSelected(StudentAttendanceStatus.LATE) },
+                modifier = Modifier.weight(1f),
             )
         }
     }
 }
 
-/**
- * REQUIREMENTS 6 & 7: REVIEW AND SUBMISSION SAFETY
- * Displays final summary, lists absentees/lates, allows editing,
- * requires all students marked, prevents duplicate taps, labels as demo/local.
- */
+@Composable
+private fun AttendanceChoiceChip(
+    label: String,
+    isSelected: Boolean,
+    activeBg: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg = if (isSelected) activeBg else AlgionsColors.SurfaceSubtle
+    val fg = if (isSelected) Color.White else AlgionsColors.TextPrimary
+    val borderColor = if (isSelected) activeBg else AlgionsColors.Outline
+
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(AlgionsRadius.sm))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(AlgionsRadius.sm))
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .padding(horizontal = AlgionsSpacing.xs, vertical = AlgionsSpacing.xs),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Outlined.Check,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = label,
+            color = fg,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewAttendanceStepContent(
     selectedClass: AssignedClass,
-    roster: List<StudentAttendanceRecord>,
-    totalCount: Int,
-    presentCount: Int,
-    absentCount: Int,
-    lateCount: Int,
-    isSubmitting: Boolean,
-    validationError: String?,
+    state: MarkAttendanceUiState,
     onBackToEdit: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val absentStudents = remember(roster) {
-        roster.filter { it.status == StudentAttendanceStatus.ABSENT }
+    val absentStudents = remember(state.roster) {
+        state.roster.filter { it.status == StudentAttendanceStatus.ABSENT }
     }
-    val lateStudents = remember(roster) {
-        roster.filter { it.status == StudentAttendanceStatus.LATE }
+    val lateStudents = remember(state.roster) {
+        state.roster.filter { it.status == StudentAttendanceStatus.LATE }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(AlgionsSpacing.lg)
             .navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.md),
     ) {
-        Text(
-            text = "Review Attendance Roll-Call",
-            color = AlgionsNavy,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
+        AlgionsCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${selectedClass.className} · ${selectedClass.section}",
+                        color = AlgionsColors.TextPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = selectedClass.subject,
+                        color = AlgionsColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                TextButton(onClick = onBackToEdit, enabled = !state.isSubmitting) {
+                    Icon(imageVector = Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(AlgionsSpacing.md))
+            HorizontalDivider(color = AlgionsColors.Outline)
+            Spacer(modifier = Modifier.height(AlgionsSpacing.md))
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.sm),
+            ) {
+                ReviewMetric("Total", state.totalStudents.toString(), AlgionsColors.TextPrimary)
+                ReviewMetric("Present", state.presentCount.toString(), AlgionsColors.Success)
+                ReviewMetric("Late", state.lateCount.toString(), AlgionsColors.Warning)
+                ReviewMetric("Absent", state.absentCount.toString(), AlgionsColors.Error)
+            }
+        }
+
+        ReviewExceptionListCard(
+            title = "Absent (${absentStudents.size})",
+            emptyMessage = "No absent students.",
+            students = absentStudents,
+            tagColor = AlgionsColors.Error,
         )
-        Text(
-            text = "Verify the attendance breakdown before submitting:",
-            color = AlgionsSlate,
-            fontSize = 12.5.sp,
+
+        ReviewExceptionListCard(
+            title = "Late (${lateStudents.size})",
+            emptyMessage = "No late arrivals.",
+            students = lateStudents,
+            tagColor = AlgionsColors.Warning,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        val err = state.validationErrorMessage ?: state.networkErrorMessage
+        if (!err.isNullOrBlank()) {
+            AlgionsErrorBanner(message = err)
+        }
 
-        // Class Overview Card
-        Card(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = Brush.linearGradient(listOf(AlgionsBorder, AlgionsBorder)),
-            ),
+            horizontalArrangement = Arrangement.spacedBy(AlgionsSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.sm),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text(
-                            text = "${selectedClass.className} • ${selectedClass.section}",
-                            color = AlgionsNavy,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = selectedClass.subject,
-                            color = AlgionsSlate,
-                            fontSize = 13.sp,
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onBackToEdit,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, AlgionsNavyLight),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = null,
-                            tint = AlgionsNavy,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Edit Roster", color = AlgionsNavy, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = AlgionsBorder, thickness = 0.8.dp)
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Breakdown Grid
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    ReviewMetricItem(label = "Total Enrolled", value = "$totalCount", color = AlgionsNavy)
-                    ReviewMetricItem(label = "Present", value = "$presentCount", color = AlgionsGreenAccent)
-                    ReviewMetricItem(label = "Late Arrivals", value = "$lateCount", color = AlgionsAmberAccent)
-                    ReviewMetricItem(label = "Absentees", value = "$absentCount", color = AlgionsPinkAccent)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Absentees List
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = Brush.linearGradient(listOf(AlgionsBorder, AlgionsBorder)),
-            ),
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .background(AlgionsPinkAccent, CircleShape),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Reported Absentees (${absentStudents.size})",
-                        color = AlgionsNavy,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (absentStudents.isEmpty()) {
-                    Text(
-                        text = "No absent students reported. Perfect attendance!",
-                        color = AlgionsGreenAccent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                } else {
-                    absentStudents.forEach { student ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "#%02d  ${student.studentName}".format(student.rollNumber),
-                                color = AlgionsTextPrimary,
-                                fontSize = 12.5.sp,
-                            )
-                            Text(
-                                text = "Absent",
-                                color = AlgionsPinkAccent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Late Arrivals List
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = Brush.linearGradient(listOf(AlgionsBorder, AlgionsBorder)),
-            ),
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .background(AlgionsAmberAccent, CircleShape),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Late Arrivals (${lateStudents.size})",
-                        color = AlgionsNavy,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (lateStudents.isEmpty()) {
-                    Text(
-                        text = "No late arrivals recorded.",
-                        color = AlgionsSlate,
-                        fontSize = 12.sp,
-                    )
-                } else {
-                    lateStudents.forEach { student ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "#%02d  ${student.studentName}".format(student.rollNumber),
-                                color = AlgionsTextPrimary,
-                                fontSize = 12.5.sp,
-                            )
-                            Text(
-                                text = "Late",
-                                color = AlgionsAmberAccent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // REQUIREMENT 7: SUBMISSION SAFETY NOTICE
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AlgionsPastelBlue, RoundedCornerShape(12.dp))
-                .border(1.dp, AlgionsBorder, RoundedCornerShape(12.dp))
-                .padding(12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = AlgionsNavyLight,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
-                    Text(
-                        text = "Submission Verification",
-                        color = AlgionsNavy,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "Attendance is saved directly for this class once submitted.",
-                        color = AlgionsSlate,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                    )
-                }
-            }
-        }
-
-        validationError?.let { err ->
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = err,
-                color = AlgionsPinkAccent,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+            AlgionsSecondaryButton(
+                text = "Edit roster",
+                onClick = onBackToEdit,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.weight(1f),
+            )
+            AlgionsPrimaryButton(
+                text = if (state.isSubmitting) "Submitting..." else "Submit attendance",
+                onClick = onSubmit,
+                enabled = !state.isSubmitting,
+                isLoading = state.isSubmitting,
+                icon = Icons.Outlined.CheckCircle,
+                modifier = Modifier.weight(1.3f),
             )
         }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Action Buttons: Edit or Submit
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            OutlinedButton(
-                onClick = onBackToEdit,
-                enabled = !isSubmitting,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, AlgionsBorder),
-            ) {
-                Text(text = "← Edit Roster", color = AlgionsNavy, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Button(
-                onClick = onSubmit,
-                enabled = !isSubmitting,
-                modifier = Modifier
-                    .weight(1.4f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AlgionsNavy,
-                    contentColor = Color.White,
-                ),
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Saving...", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "Submit Attendance", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun ReviewMetricItem(
-    label: String,
-    value: String,
-    color: Color,
-) {
+private fun ReviewMetric(label: String, value: String, color: Color) {
     Column {
-        Text(text = value, color = color, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-        Text(text = label, color = AlgionsSlate, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(text = value, color = color, style = MaterialTheme.typography.titleMedium)
+        Text(text = label, color = AlgionsColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
     }
 }
 
-/**
- * Step 4: Submission Confirmation Dialog
- */
+@Composable
+private fun ReviewExceptionListCard(
+    title: String,
+    emptyMessage: String,
+    students: List<StudentAttendanceRecord>,
+    tagColor: Color,
+) {
+    AlgionsCard {
+        Text(text = title, color = AlgionsColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
+        Spacer(modifier = Modifier.height(AlgionsSpacing.xs))
+        if (students.isEmpty()) {
+            Text(text = emptyMessage, color = AlgionsColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(AlgionsSpacing.xs)) {
+                students.forEach { student ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "#%02d  %s".format(student.rollNumber, student.studentName),
+                            color = AlgionsColors.TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = student.status.displayName,
+                            color = tagColor,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SubmissionSuccessContent(
     summary: AttendanceSessionSummary,
     onDone: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .background(AlgionsGreenSoft, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CheckCircle,
-                contentDescription = null,
-                tint = AlgionsGreenAccent,
-                modifier = Modifier.size(44.dp),
-            )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-            text = "Roll-Call Recorded",
-            color = AlgionsNavy,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = "Attendance for ${summary.className} (${summary.section}) has been recorded successfully.",
-            color = AlgionsSlate,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 19.sp,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            border = CardDefaults.outlinedCardBorder().copy(
-                brush = Brush.linearGradient(listOf(AlgionsBorder, AlgionsBorder)),
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "${summary.presentCount}", color = AlgionsGreenAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "Present", color = AlgionsSlate, fontSize = 11.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "${summary.lateCount}", color = AlgionsAmberAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "Late", color = AlgionsSlate, fontSize = 11.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = "${summary.absentCount}", color = AlgionsPinkAccent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "Absent", color = AlgionsSlate, fontSize = 11.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "%.1f%%".format(summary.markedAttendancePercentage),
-                        color = AlgionsNavy,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(text = "Marked Rate", color = AlgionsSlate, fontSize = 11.sp)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = onDone,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AlgionsNavy,
-                contentColor = Color.White,
-            ),
+                .widthIn(max = 460.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(AlgionsSpacing.xxl),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(text = "Return to Dashboard", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(AlgionsColors.SuccessSoft, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = AlgionsColors.Success,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(AlgionsSpacing.lg))
+            Text(
+                text = "Attendance recorded",
+                color = AlgionsColors.TextPrimary,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(AlgionsSpacing.xs))
+            Text(
+                text = "${summary.className} · ${summary.section} roll-call has been saved.",
+                color = AlgionsColors.TextSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(AlgionsSpacing.xl))
+            AlgionsCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    ReviewMetric("Present", summary.presentCount.toString(), AlgionsColors.Success)
+                    ReviewMetric("Late", summary.lateCount.toString(), AlgionsColors.Warning)
+                    ReviewMetric("Absent", summary.absentCount.toString(), AlgionsColors.Error)
+                    ReviewMetric("Rate", "%.1f%%".format(summary.markedAttendancePercentage), AlgionsColors.Primary)
+                }
+            }
+            Spacer(modifier = Modifier.height(AlgionsSpacing.xl))
+            AlgionsPrimaryButton(
+                text = "Done",
+                onClick = onDone,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

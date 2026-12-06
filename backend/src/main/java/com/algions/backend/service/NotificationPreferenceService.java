@@ -46,10 +46,10 @@ public class NotificationPreferenceService {
                     return created;
                 });
 
-        preference.setPushEnabled(request.pushEnabled());
-        preference.setAnnouncementsEnabled(request.announcementsEnabled());
-        preference.setAttendanceEnabled(request.attendanceEnabled());
-        preference.setRemindersEnabled(request.remindersEnabled());
+        preference.setPushEnabled(Boolean.TRUE.equals(request.pushEnabled()));
+        preference.setAnnouncementsEnabled(Boolean.TRUE.equals(request.announcementsEnabled()));
+        preference.setAttendanceEnabled(Boolean.TRUE.equals(request.attendanceEnabled()));
+        preference.setRemindersEnabled(Boolean.TRUE.equals(request.remindersEnabled()));
 
         return toResponse(preferenceRepository.save(preference));
     }

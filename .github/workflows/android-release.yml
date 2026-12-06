@@ -147,7 +147,7 @@ jobs:
           fi
           echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
 
-      - name: Run unit tests, Android Lint, and assemble signed release APK
+      - name: Run unit tests, Android Lint, instrumented test compile, and assemble signed release APK
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -157,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon clean testDebugUnitTest lintDebug assembleRelease
+          ./gradlew --no-daemon clean testDebugUnitTest lintDebug compileDebugAndroidTestKotlin assembleRelease
 
       - name: Verify signed APK, package metadata, and stage release assets
         shell: bash
@@ -213,6 +213,80 @@ jobs:
           grep -q 'API_BASE_URL = "https://algions-school-backend.onrender.com/"' "${BUILD_CONFIG}"
           grep -q 'FCM_CONFIGURED = true' "${BUILD_CONFIG}"
 
+          echo "=== Verifying R8 DEX Class Access & Entrypoints ==="
+          python3 - "${SIGNED_APK}" <<'PY'
+          import struct, sys, zipfile
+
+          apk_path = sys.argv[1]
+
+          def uleb(buf, off):
+              val, shift = 0, 0
+              while True:
+                  b = buf[off]; off += 1
+                  val |= (b & 0x7f) << shift
+                  if (b & 0x80) == 0:
+                      return val, off
+                  shift += 7
+
+          def pkg(desc):
+              return desc.rsplit("/", 1)[0] if "/" in desc else ""
+
+          classes = {}
+          with zipfile.ZipFile(apk_path) as z:
+              dex_names = sorted(n for n in z.namelist() if n.startswith("classes") and n.endswith(".dex"))
+              if not dex_names:
+                  raise SystemExit("No classes*.dex found in APK")
+              for dex_name in dex_names:
+                  data = z.read(dex_name)
+                  vals = struct.unpack_from("<12I", data, 56)
+                  str_off, typ_off, cls_sz, cls_off = vals[1], vals[3], vals[10], vals[11]
+
+                  def gstr(idx):
+                      off, = struct.unpack_from("<I", data, str_off + idx * 4)
+                      _, p = uleb(data, off)
+                      return data[p:data.find(b"\x00", p)].decode("utf-8", "replace")
+
+                  def gtype(idx):
+                      if idx == 0xffffffff:
+                          return None
+                      sidx, = struct.unpack_from("<I", data, typ_off + idx * 4)
+                      return gstr(sidx)
+
+                  for i in range(cls_sz):
+                      cidx, acc, sidx, ioff, _, _, _, _ = struct.unpack_from("<8I", data, cls_off + i * 32)
+                      desc = gtype(cidx)
+                      sup = gtype(sidx)
+                      ifaces = []
+                      if ioff:
+                          sz, = struct.unpack_from("<I", data, ioff)
+                          ifaces = [gtype(struct.unpack_from("<H", data, ioff + 4 + j * 2)[0]) for j in range(sz)]
+                      classes[desc] = (acc, sup, ifaces)
+
+          required = [
+              "Landroidx/startup/InitializationProvider;",
+              "Landroidx/work/WorkManagerInitializer;",
+              "Lcom/algions/schoolmanagement/MainActivity;",
+              "Lcom/algions/schoolmanagement/notifications/FidRegistrationWorker;",
+              "Lcom/algions/schoolmanagement/notifications/AlgionsFirebaseMessagingService;",
+          ]
+          missing = [r for r in required if r not in classes]
+          if missing:
+              raise SystemExit(f"Required startup/runtime classes missing from DEX: {missing}")
+
+          violations = []
+          for desc, (acc, sup, ifaces) in classes.items():
+              for target in ([sup] if sup else []) + ifaces:
+                  tinfo = classes.get(target)
+                  if tinfo and (tinfo[0] & 0x0001) == 0 and pkg(desc) != pkg(target):
+                      violations.append((desc, hex(acc), target, hex(tinfo[0])))
+
+          print(f"DEX classes checked: {len(classes)}; cross-package non-public super/interface violations: {len(violations)}")
+          if violations:
+              for v in violations[:20]:
+                  print("VIOLATION:", v)
+              raise SystemExit(1)
+          PY
+
           CERT_SHA256="$(printf '%s\n' "${SIGN_INFO}" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*/\1/p' | head -n 1)"
           CERT_SHA1="$(printf '%s\n' "${SIGN_INFO}" | sed -nE 's/.*certificate SHA-1 digest: ([0-9a-fA-F:]+).*/\1/p' | head -n 1)"
 
@@ -264,6 +338,7 @@ jobs:
             echo "- **APK SHA-256:** \`${APK_SHA256}\`"
             echo "- **Signing Cert SHA-256:** \`${CERT_SHA256:-unavailable}\`"
             echo "- **Signing Cert SHA-1:** \`${CERT_SHA1:-unavailable}\`"
+            echo "- **Emulator / Device Note:** Instrumented UI tests compiled cleanly (\`compileDebugAndroidTestKotlin\`), and release DEX bytecode passed cross-package access verification. Live emulator execution is not available on standard hosted Linux runners; complete physical-device cold-start verification before broad distribution."
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Publish GitHub Release

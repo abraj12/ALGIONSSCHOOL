@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -65,6 +66,11 @@ public class ClassService {
                 .collect(Collectors.groupingBy(s -> s.getSchoolClass().getId()));
 
         return classes.stream()
+                .sorted(Comparator
+                        .comparing(SchoolClass::getGrade, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(SchoolClass::getSection, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(SchoolClass::getSubject, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(SchoolClass::getId))
                 .map(schoolClass -> new ClassResponse(
                         schoolClass.getId(),
                         schoolClass.getGrade(),
