@@ -148,8 +148,8 @@ class SyntheticDemoDashboardRepository : TeacherDashboardRepository {
 
     override suspend fun checkInByQrCode(classId: String, qrCode: String): NetworkResult<QrCheckInOutcome> {
         val roster = rosterFor(classId)
-        val student = roster.firstOrNull { it.id == qrCode } ?: roster.firstOrNull()
-            ?: return NetworkResult.Error("No students in this class.")
+        val student = roster.firstOrNull { it.id == qrCode }
+            ?: return NetworkResult.Error("This QR code does not match any student in this class.")
         val already = student.status == StudentAttendanceStatus.PRESENT
         val index = roster.indexOf(student)
         roster[index] = student.copy(status = StudentAttendanceStatus.PRESENT)

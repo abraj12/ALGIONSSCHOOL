@@ -45,8 +45,19 @@ public class Teacher {
 
     @PrePersist
     protected void onCreate() {
-        this.email = this.email.trim().toLowerCase();
+        normalizeEmail();
         this.createdAt = Instant.now();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        normalizeEmail();
+    }
+
+    private void normalizeEmail() {
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase(java.util.Locale.ROOT);
+        }
     }
 
     public UUID getId() {

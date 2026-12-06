@@ -36,9 +36,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Live camera preview that decodes QR codes with ML Kit and reports each
@@ -122,57 +122,71 @@ private fun CameraPreviewWithAnalyzer(onCodeScanned: (String) -> Unit) {
     val previewView = remember { PreviewView(context) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
+    val isDisposed = remember { AtomicBoolean(false) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        var boundProvider: ProcessCameraProvider? = null
+
+        cameraProviderFuture.addListener(
+            {
+                if (isDisposed.get()) return@addListener
+                val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+                boundProvider = cameraProvider
+
+                val preview = CameraPreview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(1280, 720))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+
+                analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                    val mediaImage = imageProxy.image
+                    if (mediaImage != null && !isDisposed.get()) {
+                        val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                        scanner.process(inputImage)
+                            .addOnSuccessListener { barcodes ->
+                                if (isDisposed.get()) return@addOnSuccessListener
+                                val value = barcodes.firstNotNullOfOrNull { it.rawValue }
+                                if (value != null) {
+                                    val now = System.currentTimeMillis()
+                                    // 2.5s cooldown per code so one scan isn't fired many times
+                                    // while the same ID card is still in frame.
+                                    if (value != lastScannedCode || now - lastScannedAt > 2500) {
+                                        lastScannedCode = value
+                                        lastScannedAt = now
+                                        onCodeScannedState.value(value)
+                                    }
+                                }
+                            }
+                            .addOnCompleteListener { imageProxy.close() }
+                    } else {
+                        imageProxy.close()
+                    }
+                }
+
+                runCatching {
+                    cameraProvider.unbindAll()
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview,
+                        analysis,
+                    )
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+
         onDispose {
+            isDisposed.set(true)
+            boundProvider?.unbindAll()
             cameraExecutor.shutdown()
             scanner.close()
         }
-    }
-
-    LaunchedEffect(Unit) {
-        val cameraProvider = ProcessCameraProvider.getInstance(context).get()
-
-        val preview = CameraPreview.Builder().build().also {
-            it.setSurfaceProvider(previewView.surfaceProvider)
-        }
-
-        val analysis = ImageAnalysis.Builder()
-            .setTargetResolution(Size(1280, 720))
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
-
-        analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-            val mediaImage = imageProxy.image
-            if (mediaImage != null) {
-                val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                scanner.process(inputImage)
-                    .addOnSuccessListener { barcodes ->
-                        val value = barcodes.firstNotNullOfOrNull { it.rawValue }
-                        if (value != null) {
-                            val now = System.currentTimeMillis()
-                            // 2.5s cooldown per code so one scan isn't fired many times
-                            // while the same ID card is still in frame.
-                            if (value != lastScannedCode || now - lastScannedAt > 2500) {
-                                lastScannedCode = value
-                                lastScannedAt = now
-                                onCodeScannedState.value(value)
-                            }
-                        }
-                    }
-                    .addOnCompleteListener { imageProxy.close() }
-            } else {
-                imageProxy.close()
-            }
-        }
-
-        cameraProvider.unbindAll()
-        cameraProvider.bindToLifecycle(
-            lifecycleOwner,
-            CameraSelector.DEFAULT_BACK_CAMERA,
-            preview,
-            analysis,
-        )
     }
 
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())

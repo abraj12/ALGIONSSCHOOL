@@ -136,7 +136,14 @@ fun TeacherDashboardScreen(
         isRefreshing = true
         when (val result = repository.refresh()) {
             is com.algions.schoolmanagement.network.NetworkResult.Success -> refreshError = null
-            is com.algions.schoolmanagement.network.NetworkResult.Error -> refreshError = result.message
+            is com.algions.schoolmanagement.network.NetworkResult.Error -> {
+                if (result.isAuthExpired) {
+                    isRefreshing = false
+                    onLogoutClick()
+                    return
+                }
+                refreshError = result.message
+            }
         }
         isRefreshing = false
     }
@@ -161,9 +168,12 @@ fun TeacherDashboardScreen(
             assignedClasses = state.classes,
             initialClass = markAttendanceInitialClass,
             repository = repository,
-            onDismiss = { showMarkAttendanceFlow = false },
-            onAttendanceSubmitted = {
+            onAuthExpired = onLogoutClick,
+            onDismiss = {
                 showMarkAttendanceFlow = false
+                coroutineScope.launch { refreshDashboard() }
+            },
+            onAttendanceSubmitted = {
                 coroutineScope.launch { refreshDashboard() }
             },
         )
@@ -214,6 +224,11 @@ fun TeacherDashboardScreen(
                                     snackbarHostState.showSnackbar("Notice: ${notice.title}")
                                 }
                             },
+                            onNotificationClick = {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("All caught up — no new notifications")
+                                }
+                            },
                         )
                     }
 
@@ -255,9 +270,7 @@ fun TeacherDashboardScreen(
 
     // Modal 1: Functional View Class Details Dialog
     selectedClassForDetails?.let { assignedClass ->
-        val roster = remember(assignedClass.id) {
-            repository.getClassRoster(assignedClass.id)
-        }
+        val roster = repository.getClassRoster(assignedClass.id)
         ClassDetailsDialog(
             assignedClass = assignedClass,
             roster = roster,
@@ -290,6 +303,7 @@ private fun DashboardHomeContent(
     onMarkAttendance: () -> Unit,
     onAttendanceHistory: () -> Unit,
     onNoticeClick: (SchoolNotice) -> Unit,
+    onNotificationClick: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -297,7 +311,10 @@ private fun DashboardHomeContent(
     ) {
         // Section 1: Header
         item {
-            DashboardHeaderSection(profile = state.profile)
+            DashboardHeaderSection(
+                profile = state.profile,
+                onNotificationClick = onNotificationClick,
+            )
         }
 
         // Section 2: Today's Overview (Accurately calculated from marked students)
@@ -352,6 +369,7 @@ private fun DashboardHomeContent(
 @Composable
 fun DashboardHeaderSection(
     profile: TeacherProfile,
+    onNotificationClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -410,7 +428,7 @@ fun DashboardHeaderSection(
                 // Profile Avatar & Notification Bell
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = {},
+                        onClick = onNotificationClick,
                         modifier = Modifier
                             .size(38.dp)
                             .background(Color.White, CircleShape)
@@ -435,7 +453,7 @@ fun DashboardHeaderSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "T",
+                            text = profile.displayName.firstOrNull()?.uppercase() ?: "T",
                             color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -1443,7 +1461,8 @@ private fun AttendanceTabContent(
 
                         if (assignedClass.attendanceStatus == ClassAttendanceStatus.MARKED) {
                             Text(
-                                text = "Marked: ${assignedClass.presentCount} Present, ${assignedClass.absentCount} Absent",
+                                text = "Marked: ${assignedClass.presentCount} Present, ${assignedClass.absentCount} Absent" +
+                                    if (assignedClass.lateCount > 0) ", ${assignedClass.lateCount} Late" else "",
                                 color = AlgionsGreenAccent,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1517,7 +1536,7 @@ private fun ProfileTabContent(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "T",
+                text = profile.displayName.firstOrNull()?.uppercase() ?: "T",
                 color = Color.White,
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Bold,
@@ -1806,7 +1825,8 @@ private fun ClassDetailsDialog(
                             .padding(10.dp),
                     ) {
                         Text(
-                            text = "Today's Roll-Call: ${assignedClass.presentCount} Present  •  ${assignedClass.absentCount} Absent",
+                            text = "Today's Roll-Call: ${assignedClass.presentCount} Present  •  ${assignedClass.absentCount} Absent" +
+                                if (assignedClass.lateCount > 0) "  •  ${assignedClass.lateCount} Late" else "",
                             color = AlgionsGreenAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1882,11 +1902,13 @@ private fun ClassDetailsDialog(
                         val badgeBg = when (item.status) {
                             "Present" -> AlgionsGreenSoft
                             "Absent" -> AlgionsPinkSoft
+                            "Late" -> AlgionsAmberSoft
                             else -> AlgionsPastelBlue
                         }
                         val badgeColor = when (item.status) {
                             "Present" -> AlgionsGreenAccent
                             "Absent" -> AlgionsPinkAccent
+                            "Late" -> AlgionsAmberAccent
                             else -> AlgionsSlate
                         }
 
@@ -2031,6 +2053,15 @@ private fun AttendanceHistoryDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                if (history.isEmpty()) {
+                    Text(
+                        text = "No previous attendance sessions recorded yet.",
+                        color = AlgionsSlate,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+
                 history.forEach { record ->
                     Card(
                         modifier = Modifier
@@ -2064,7 +2095,7 @@ private fun AttendanceHistoryDialog(
                             }
 
                             Text(
-                                text = "${record.percentage}%",
+                                text = "%.1f%%".format(record.percentage),
                                 color = AlgionsGreenAccent,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.ExtraBold,

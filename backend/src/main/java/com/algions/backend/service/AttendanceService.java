@@ -23,9 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
@@ -80,7 +83,7 @@ public class AttendanceService {
                 .findBySchoolClass_IdAndActiveTrueOrderByRollNumberAsc(classId);
 
         Map<UUID, Attendance> byStudent = attendanceRepository
-                .findByStudent_SchoolClass_IdAndAttendanceDate(classId, target)
+                .findByStudent_SchoolClass_IdAndStudent_ActiveTrueAndAttendanceDate(classId, target)
                 .stream()
                 .collect(Collectors.toMap(a -> a.getStudent().getId(), a -> a));
 
@@ -97,13 +100,26 @@ public class AttendanceService {
         SchoolClass schoolClass = requireOwnedClass(classId, teacher);
         LocalDate date = request.dateOrToday();
 
+        Map<UUID, Student> activeById = studentRepository
+                .findBySchoolClass_IdAndActiveTrueOrderByRollNumberAsc(classId)
+                .stream()
+                .collect(Collectors.toMap(Student::getId, Function.identity()));
+        Set<UUID> seenStudentIds = new HashSet<>();
+
         for (AttendanceRecordInput record : request.records()) {
-            Student student = studentRepository.findById(record.studentId())
-                    .filter(s -> s.getSchoolClass().getId().equals(classId))
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.BAD_REQUEST,
-                            "Student does not belong to this class"
-                    ));
+            if (!seenStudentIds.add(record.studentId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Duplicate student record in attendance submission"
+                );
+            }
+            Student student = activeById.get(record.studentId());
+            if (student == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Student is inactive or does not belong to this class"
+                );
+            }
 
             upsertAttendance(student, date, record.status(), teacher);
         }
@@ -117,7 +133,7 @@ public class AttendanceService {
 
         Teacher teacher = requireTeacher(teacherEmail);
         SchoolClass schoolClass = requireOwnedClass(classId, teacher);
-        LocalDate today = LocalDate.now();
+        LocalDate targetDate = request.dateOrToday();
 
         Student student = studentRepository
                 .findByQrCodeAndSchoolClass_IdAndActiveTrue(
@@ -127,17 +143,23 @@ public class AttendanceService {
                         "This QR code does not match any student in this class"
                 ));
 
-        boolean alreadyMarked = attendanceRepository
-                .findByStudent_IdAndAttendanceDate(student.getId(), today)
-                .filter(a -> a.getStatus() == AttendanceStatus.PRESENT)
-                .isPresent();
+        Attendance existing = attendanceRepository
+                .findByStudent_IdAndAttendanceDate(student.getId(), targetDate)
+                .orElse(null);
 
-        Attendance attendance = upsertAttendance(
-                student, today, AttendanceStatus.PRESENT, teacher);
+        boolean alreadyMarked = existing != null
+                && existing.getStatus() == AttendanceStatus.PRESENT;
+
+        Attendance attendance = existing != null ? existing : new Attendance();
+        attendance.setStudent(student);
+        attendance.setAttendanceDate(targetDate);
+        attendance.setStatus(AttendanceStatus.PRESENT);
+        attendance.setRecordedBy(teacher);
+        attendance = attendanceRepository.save(attendance);
 
         return new QrCheckInResponse(
                 toResponse(student, attendance),
-                buildSummary(schoolClass.getId(), today),
+                buildSummary(schoolClass.getId(), targetDate),
                 alreadyMarked
         );
     }
@@ -154,7 +176,7 @@ public class AttendanceService {
         LocalDate start = end.minusDays(safeDays - 1L);
 
         List<Attendance> records = attendanceRepository
-                .findByStudent_SchoolClass_IdAndAttendanceDateBetween(
+                .findByStudent_SchoolClass_IdAndStudent_ActiveTrueAndAttendanceDateBetween(
                         classId, start, end);
 
         long totalStudents = studentRepository
@@ -203,7 +225,7 @@ public class AttendanceService {
 
     private AttendanceSummaryResponse buildSummary(UUID classId, LocalDate date) {
         List<Attendance> dayRecords = attendanceRepository
-                .findByStudent_SchoolClass_IdAndAttendanceDate(classId, date);
+                .findByStudent_SchoolClass_IdAndStudent_ActiveTrueAndAttendanceDate(classId, date);
 
         long total = studentRepository.countBySchoolClass_IdAndActiveTrue(classId);
         int present = countStatus(dayRecords, AttendanceStatus.PRESENT);

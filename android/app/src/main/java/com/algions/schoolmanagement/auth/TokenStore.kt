@@ -20,13 +20,15 @@ data class TeacherSession(
  */
 class TokenStore(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val prefs: SharedPreferences = run {
-        val masterKey = MasterKey.Builder(context)
+        val masterKey = MasterKey.Builder(appContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
 
         EncryptedSharedPreferences.create(
-            context,
+            appContext,
             "algions_secure_prefs",
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,

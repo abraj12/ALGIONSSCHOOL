@@ -171,10 +171,10 @@ data class AttendanceSummaryState(
     val lateCount: Int = 0,
 ) {
     val totalMarkedStudents: Int
-        get() = presentCount + absentCount
+        get() = presentCount + absentCount + lateCount
 
     val totalStudents: Int
-        get() = presentCount + absentCount + unmarkedCount
+        get() = presentCount + absentCount + lateCount + unmarkedCount
 
     /**
      * Calculated attendance rate based strictly on marked students.
@@ -188,7 +188,7 @@ data class AttendanceSummaryState(
         }
 
     val isAllMarked: Boolean
-        get() = (unmarkedCount == 0) && (classesMarkedToday == totalClassesToday)
+        get() = (totalClassesToday > 0) && (unmarkedCount == 0) && (classesMarkedToday == totalClassesToday)
 }
 
 /**

@@ -61,6 +61,7 @@ data class AttendanceSummaryDto(
 
 data class QrCheckInRequest(
     val qrCode: String,
+    val date: String? = null,
 )
 
 data class QrCheckInResponseDto(

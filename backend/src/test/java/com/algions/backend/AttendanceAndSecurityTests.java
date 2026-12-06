@@ -1,0 +1,161 @@
+package com.algions.backend;
+
+import com.algions.backend.entity.Attendance;
+import com.algions.backend.entity.AttendanceStatus;
+import com.algions.backend.entity.SchoolClass;
+import com.algions.backend.entity.Student;
+import com.algions.backend.entity.Teacher;
+import com.algions.backend.repository.AttendanceRepository;
+import com.algions.backend.repository.SchoolClassRepository;
+import com.algions.backend.repository.StudentRepository;
+import com.algions.backend.repository.TeacherRepository;
+import com.algions.backend.security.JwtService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.time.LocalDate;
+import java.util.UUID;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+class AttendanceAndSecurityTests {
+
+    @Autowired private WebApplicationContext context;
+    @Autowired private TeacherRepository teacherRepository;
+    @Autowired private SchoolClassRepository schoolClassRepository;
+    @Autowired private StudentRepository studentRepository;
+    @Autowired private AttendanceRepository attendanceRepository;
+    @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired private JwtService jwtService;
+
+    private MockMvc mockMvc;
+    private Teacher teacher;
+    private SchoolClass ownedClass;
+    private Student activeStudent;
+    private Student inactiveStudent;
+    private String token;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(SecurityMockMvcConfigurers.springSecurity())
+                .build();
+
+        teacher = teacherRepository.findByEmail("teacher@algions.edu").orElseThrow();
+        ownedClass = schoolClassRepository.findByTeacher_Id(teacher.getId()).get(0);
+
+        var students = studentRepository.findBySchoolClass_IdAndActiveTrueOrderByRollNumberAsc(ownedClass.getId());
+        activeStudent = students.get(0);
+
+        String inactiveRoll = "INACT-" + UUID.randomUUID().toString().substring(0, 6);
+        inactiveStudent = new Student();
+        inactiveStudent.setSchoolClass(ownedClass);
+        inactiveStudent.setName("Inactive Test Student");
+        inactiveStudent.setRollNumber(inactiveRoll);
+        inactiveStudent.setQrCode("QR-INACT-" + UUID.randomUUID());
+        inactiveStudent.setActive(false);
+        inactiveStudent = studentRepository.save(inactiveStudent);
+
+        token = jwtService.generateToken(teacher.getEmail(), teacher.getRole());
+    }
+
+    @Test
+    void unauthenticatedAndInvalidTokenReturn401Not403() throws Exception {
+        mockMvc.perform(get("/api/v1/classes"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+
+        mockMvc.perform(get("/api/v1/classes")
+                        .header("Authorization", "Bearer invalid.jwt.token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+    }
+
+    @Test
+    void invalidUuidAndMalformedJsonReturn400Not403() throws Exception {
+        mockMvc.perform(get("/api/v1/classes/not-a-uuid/roster")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"records\":[{\"studentId\":\"" + activeStudent.getId() + "\",\"status\":\"INVALID_STATUS\"}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    void submitAttendanceRejectsInactiveStudentAndSummaryExcludesInactiveRows() throws Exception {
+        // Attempting to submit attendance for an inactive student must be rejected
+        String body = "{\"records\":[{\"studentId\":\"" + inactiveStudent.getId() + "\",\"status\":\"PRESENT\"}]}";
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        // Even if an attendance row exists for an inactive student, summary/history must exclude it
+        Attendance stray = new Attendance();
+        stray.setStudent(inactiveStudent);
+        stray.setAttendanceDate(LocalDate.now());
+        stray.setStatus(AttendanceStatus.PRESENT);
+        stray.setRecordedBy(teacher);
+        attendanceRepository.save(stray);
+
+        long activeCount = studentRepository.countBySchoolClass_IdAndActiveTrue(ownedClass.getId());
+        String validBody = "{\"records\":[{\"studentId\":\"" + activeStudent.getId() + "\",\"status\":\"PRESENT\"}]}";
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value((int) activeCount))
+                .andExpect(jsonPath("$.present").value(1));
+    }
+
+    @Test
+    void qrCheckInRespectsClientDateWhenProvided() throws Exception {
+        LocalDate customDate = LocalDate.now().minusDays(1);
+        String body = "{\"qrCode\":\"" + activeStudent.getQrCode() + "\",\"date\":\"" + customDate + "\"}";
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.date").value(customDate.toString()))
+                .andExpect(jsonPath("$.summary.present").value(1));
+    }
+
+    @Test
+    void teacherCannotAccessAnotherTeachersClass() throws Exception {
+        String otherEmail = "other-" + UUID.randomUUID() + "@algions.edu";
+        Teacher other = new Teacher();
+        other.setFullName("Other Teacher");
+        other.setEmail(otherEmail);
+        other.setPasswordHash(passwordEncoder.encode("StrongPass1234"));
+        other.setRole("TEACHER");
+        other.setActive(true);
+        teacherRepository.save(other);
+
+        String otherToken = jwtService.generateToken(otherEmail, "TEACHER");
+
+        mockMvc.perform(get("/api/v1/classes/" + ownedClass.getId() + "/roster")
+                        .header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isNotFound());
+    }
+}

@@ -46,10 +46,11 @@ import com.algions.schoolmanagement.auth.TokenStore
 import com.algions.schoolmanagement.dashboard.OfflineScreen
 import com.algions.schoolmanagement.dashboard.TeacherDashboardScreen
 import com.algions.schoolmanagement.dashboard.data.RemoteTeacherDashboardRepository
+import com.algions.schoolmanagement.network.AlgionsApi
 import com.algions.schoolmanagement.network.ApiClient
 import com.algions.schoolmanagement.network.LoginRequest
 import com.algions.schoolmanagement.network.NetworkResult
-import com.algions.schoolmanagement.network.rememberIsOnline
+import com.algions.schoolmanagement.network.rememberConnectivityStatus
 import com.algions.schoolmanagement.network.safeApiCall
 import kotlinx.coroutines.launch
 
@@ -72,18 +73,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AlgionsApp() {
-    val context = LocalContext.current
-    val tokenStore = remember { TokenStore(context) }
+    val appContext = LocalContext.current.applicationContext
+    val tokenStore = remember { TokenStore(appContext) }
     val api = remember { ApiClient.create(tokenStore) }
 
     var session by remember { mutableStateOf(tokenStore.load()) }
-    val isOnline by rememberIsOnline()
+    val connectivity = rememberConnectivityStatus()
 
     Surface(modifier = Modifier.fillMaxSize(), color = LightBlue) {
-        if (!isOnline) {
-            OfflineScreen(onRetry = {})
+        if (!connectivity.isOnline) {
+            OfflineScreen(onRetry = connectivity.refresh)
         } else if (session == null) {
             LoginScreen(
+                tokenStore = tokenStore,
+                api = api,
                 onLogin = { loggedIn -> session = loggedIn },
             )
         } else {
@@ -100,10 +103,11 @@ fun AlgionsApp() {
 }
 
 @Composable
-fun LoginScreen(onLogin: (TeacherSession) -> Unit) {
-    val context = LocalContext.current
-    val tokenStore = remember { TokenStore(context) }
-    val api = remember { ApiClient.create(tokenStore) }
+fun LoginScreen(
+    tokenStore: TokenStore,
+    api: AlgionsApi,
+    onLogin: (TeacherSession) -> Unit,
+) {
     val coroutineScope = rememberCoroutineScope()
 
     var email by remember { mutableStateOf("teacher@algions.edu") }

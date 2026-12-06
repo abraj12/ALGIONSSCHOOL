@@ -2,6 +2,8 @@ package com.algions.backend.service;
 
 import com.algions.backend.dto.classes.ClassResponse;
 import com.algions.backend.dto.classes.ScheduleSlotResponse;
+import com.algions.backend.entity.ClassSchedule;
+import com.algions.backend.entity.SchoolClass;
 import com.algions.backend.entity.Teacher;
 import com.algions.backend.repository.ClassScheduleRepository;
 import com.algions.backend.repository.SchoolClassRepository;
@@ -14,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class ClassService {
@@ -45,20 +50,29 @@ public class ClassService {
                         "Teacher account not found or inactive"
                 ));
 
-        return schoolClassRepository
-                .findByTeacher_Id(teacher.getId())
+        List<SchoolClass> classes = schoolClassRepository.findByTeacher_Id(teacher.getId());
+        if (classes.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> classIds = classes.stream().map(SchoolClass::getId).toList();
+        Map<UUID, Long> countsByClass = studentRepository.countActiveByClassIds(classIds)
                 .stream()
+                .collect(Collectors.toMap(row -> (UUID) row[0], row -> (Long) row[1]));
+        Map<UUID, List<ClassSchedule>> schedulesByClass = classScheduleRepository
+                .findBySchoolClass_IdInOrderByDayOfWeekAscStartTimeAsc(classIds)
+                .stream()
+                .collect(Collectors.groupingBy(s -> s.getSchoolClass().getId()));
+
+        return classes.stream()
                 .map(schoolClass -> new ClassResponse(
                         schoolClass.getId(),
                         schoolClass.getGrade(),
                         schoolClass.getSection(),
                         schoolClass.getSubject(),
                         schoolClass.getRoom(),
-                        studentRepository.countBySchoolClass_IdAndActiveTrue(
-                                schoolClass.getId()
-                        ),
-                        classScheduleRepository
-                                .findBySchoolClass_IdOrderByDayOfWeekAscStartTimeAsc(schoolClass.getId())
+                        countsByClass.getOrDefault(schoolClass.getId(), 0L),
+                        schedulesByClass.getOrDefault(schoolClass.getId(), List.of())
                                 .stream()
                                 .map(slot -> new ScheduleSlotResponse(
                                         slot.getDayOfWeek().name(),

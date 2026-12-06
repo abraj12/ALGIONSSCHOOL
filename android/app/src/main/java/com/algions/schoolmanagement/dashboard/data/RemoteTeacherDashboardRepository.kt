@@ -1,7 +1,9 @@
 package com.algions.schoolmanagement.dashboard.data
 
+import com.algions.schoolmanagement.auth.TeacherSession
 import com.algions.schoolmanagement.auth.TokenStore
 import com.algions.schoolmanagement.dashboard.AssignedClass
+import com.algions.schoolmanagement.dashboard.AttendanceHistoryRecord
 import com.algions.schoolmanagement.dashboard.AttendanceSessionSummary
 import com.algions.schoolmanagement.dashboard.AttendanceSummaryState
 import com.algions.schoolmanagement.dashboard.ClassAttendanceStatus
@@ -14,6 +16,7 @@ import com.algions.schoolmanagement.dashboard.StudentRosterItem
 import com.algions.schoolmanagement.dashboard.TeacherOverviewState
 import com.algions.schoolmanagement.dashboard.TeacherProfile
 import com.algions.schoolmanagement.network.AlgionsApi
+import com.algions.schoolmanagement.network.AttendanceHistoryItemDto
 import com.algions.schoolmanagement.network.AttendanceRecordInput
 import com.algions.schoolmanagement.network.AttendanceSubmitRequest
 import com.algions.schoolmanagement.network.NetworkResult
@@ -22,7 +25,11 @@ import com.algions.schoolmanagement.network.ScheduleSlotDto
 import com.algions.schoolmanagement.network.StudentAttendanceDto
 import com.algions.schoolmanagement.network.safeApiCall
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +42,10 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class RemoteTeacherDashboardRepository(
     private val api: AlgionsApi,
-    private val tokenStore: TokenStore,
+    private val sessionProvider: () -> TeacherSession?,
 ) : TeacherDashboardRepository {
+
+    constructor(api: AlgionsApi, tokenStore: TokenStore) : this(api, { tokenStore.load() })
 
     private val _dashboardState = MutableStateFlow(emptyDashboardState())
     override val dashboardState: StateFlow<DashboardUiState> = _dashboardState.asStateFlow()
@@ -44,7 +53,7 @@ class RemoteTeacherDashboardRepository(
     private val rosterCache = mutableMapOf<String, List<StudentRosterItem>>()
 
     override suspend fun refresh(): NetworkResult<Unit> {
-        val session = tokenStore.load()
+        val session = sessionProvider()
             ?: return NetworkResult.Error("You're signed out. Please sign in again.", isAuthExpired = true)
 
         val classesResult = safeApiCall { api.getMyClasses() }
@@ -53,18 +62,39 @@ class RemoteTeacherDashboardRepository(
             is NetworkResult.Error -> return NetworkResult.Error(classesResult.message, classesResult.isAuthExpired)
         }
 
+        val todayDate = LocalDate.now()
+        val todayParam = todayDate.toString()
         val assignedClasses = mutableListOf<AssignedClass>()
+        val historyByDate = mutableMapOf<String, MutableList<AttendanceHistoryItemDto>>()
+
         for (dto in classDtos) {
-            val rosterResult = safeApiCall { api.getRoster(dto.id) }
-            val roster = (rosterResult as? NetworkResult.Success)?.data.orEmpty()
+            val roster = when (val rosterResult = safeApiCall { api.getRoster(dto.id, todayParam) }) {
+                is NetworkResult.Success -> rosterResult.data
+                is NetworkResult.Error -> return NetworkResult.Error(rosterResult.message, rosterResult.isAuthExpired)
+            }
+
             rosterCache[dto.id] = roster.map {
-                StudentRosterItem(it.rollNumber.toIntOrNull() ?: 0, it.name, it.status ?: "Unmarked")
+                StudentRosterItem(
+                    rollNumber = it.rollNumber.toIntOrNull() ?: 0,
+                    studentName = it.name,
+                    status = it.status.toDisplayStatus(),
+                )
+            }
+
+            val historyResult = safeApiCall { api.getHistory(dto.id, days = 7) }
+            if (historyResult is NetworkResult.Success) {
+                historyResult.data.forEach { item ->
+                    historyByDate.getOrPut(item.date) { mutableListOf() }.add(item)
+                }
+            } else if (historyResult is NetworkResult.Error && historyResult.isAuthExpired) {
+                return NetworkResult.Error(historyResult.message, isAuthExpired = true)
             }
 
             val present = roster.count { it.status == "PRESENT" }
             val absent = roster.count { it.status == "ABSENT" }
             val late = roster.count { it.status == "LATE" }
             val unmarked = roster.size - present - absent - late
+            val slots = dto.schedules.mapNotNull { it.toScheduleSlot() }
 
             assignedClasses += AssignedClass(
                 id = dto.id,
@@ -72,7 +102,7 @@ class RemoteTeacherDashboardRepository(
                 section = dto.section,
                 subject = dto.subject,
                 studentCount = dto.studentCount.toInt(),
-                scheduleTime = "",
+                scheduleTime = slots.formatSummary(todayDate.dayOfWeek),
                 roomNumber = dto.room ?: "Not assigned",
                 attendanceStatus = if (roster.isNotEmpty() && unmarked == 0) {
                     ClassAttendanceStatus.MARKED
@@ -83,9 +113,29 @@ class RemoteTeacherDashboardRepository(
                 absentCount = absent,
                 lateCount = late,
                 unmarkedCount = unmarked,
-                schedules = dto.schedules.mapNotNull { it.toScheduleSlot() },
+                schedules = slots,
             )
         }
+
+        val historyRecords = historyByDate.entries
+            .sortedByDescending { it.key }
+            .mapNotNull { (dateStr, items) ->
+                val marked = items.sumOf { it.present + it.absent + it.late }
+                if (marked == 0) return@mapNotNull null
+                val present = items.sumOf { it.present }
+                val total = items.sumOf { it.total }
+                val parsed = runCatching { LocalDate.parse(dateStr) }.getOrNull()
+                val dateText = parsed?.format(DateTimeFormatter.ofPattern("MMM dd", Locale.getDefault())) ?: dateStr
+                val dayName = parsed?.dayOfWeek?.getDisplayName(TextStyle.FULL, Locale.getDefault()) ?: ""
+                AttendanceHistoryRecord(
+                    dateText = dateText,
+                    dayName = dayName,
+                    presentCount = present,
+                    totalStudents = total,
+                    percentage = (present.toFloat() / marked.toFloat()) * 100f,
+                    classesCount = items.size,
+                )
+            }
 
         val totalStudents = assignedClasses.sumOf { it.studentCount }
         val totalPresent = assignedClasses.sumOf { it.presentCount }
@@ -121,14 +171,15 @@ class RemoteTeacherDashboardRepository(
                 lastUpdatedTime = "Just now",
             ),
             notices = demoNotices(),
-            history = emptyList(),
+            history = historyRecords,
         )
 
         return NetworkResult.Success(Unit)
     }
 
     override suspend fun getStudentAttendanceRecords(classId: String): NetworkResult<List<StudentAttendanceRecord>> {
-        return when (val result = safeApiCall { api.getRoster(classId) }) {
+        val todayParam = LocalDate.now().toString()
+        return when (val result = safeApiCall { api.getRoster(classId, todayParam) }) {
             is NetworkResult.Success -> NetworkResult.Success(result.data.map { it.toRecord() })
             is NetworkResult.Error -> result
         }
@@ -139,6 +190,7 @@ class RemoteTeacherDashboardRepository(
         records: List<StudentAttendanceRecord>,
     ): NetworkResult<AttendanceSessionSummary> {
         val request = AttendanceSubmitRequest(
+            date = LocalDate.now().toString(),
             records = records
                 .filter { it.status != StudentAttendanceStatus.UNMARKED }
                 .map { AttendanceRecordInput(it.id, it.status.name) },
@@ -167,7 +219,8 @@ class RemoteTeacherDashboardRepository(
     }
 
     override suspend fun checkInByQrCode(classId: String, qrCode: String): NetworkResult<QrCheckInOutcome> {
-        return when (val result = safeApiCall { api.qrCheckIn(classId, QrCheckInRequest(qrCode)) }) {
+        val todayParam = LocalDate.now().toString()
+        return when (val result = safeApiCall { api.qrCheckIn(classId, QrCheckInRequest(qrCode, todayParam)) }) {
             is NetworkResult.Success -> NetworkResult.Success(
                 QrCheckInOutcome(
                     studentName = result.data.student.name,
@@ -180,6 +233,25 @@ class RemoteTeacherDashboardRepository(
 
     override fun getClassRoster(classId: String): List<StudentRosterItem> =
         rosterCache[classId].orEmpty()
+
+    private fun String?.toDisplayStatus(): String = when (this) {
+        "PRESENT" -> "Present"
+        "ABSENT" -> "Absent"
+        "LATE" -> "Late"
+        else -> "Unmarked"
+    }
+
+    private fun List<ScheduleSlot>.formatSummary(today: DayOfWeek): String {
+        val slot = firstOrNull { it.dayOfWeek == today } ?: firstOrNull() ?: return "No schedule"
+        val dayShort = slot.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+        return "%s %02d:%02d - %02d:%02d".format(
+            dayShort,
+            slot.startTime.hour,
+            slot.startTime.minute,
+            slot.endTime.hour,
+            slot.endTime.minute,
+        )
+    }
 
     private fun ScheduleSlotDto.toScheduleSlot(): ScheduleSlot? {
         return try {

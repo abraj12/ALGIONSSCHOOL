@@ -108,6 +108,7 @@ fun MarkAttendanceFlowScreen(
     assignedClasses: List<AssignedClass>,
     initialClass: AssignedClass? = null,
     repository: TeacherDashboardRepository,
+    onAuthExpired: () -> Unit = {},
     onDismiss: () -> Unit,
     onAttendanceSubmitted: (AttendanceSessionSummary) -> Unit,
 ) {
@@ -115,6 +116,7 @@ fun MarkAttendanceFlowScreen(
         assignedClasses = assignedClasses,
         initialClass = initialClass,
         repository = repository,
+        onAuthExpired = onAuthExpired,
     )
     val state = stateHolder.state
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1204,7 +1206,7 @@ private fun ReviewAttendanceStepContent(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Verify the attendance breakdown before finalizing local submission:",
+            text = "Verify the attendance breakdown before submitting:",
             color = AlgionsSlate,
             fontSize = 12.5.sp,
         )
@@ -1415,13 +1417,13 @@ private fun ReviewAttendanceStepContent(
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = "Demo / Local Session Mode",
+                        text = "Submission Verification",
                         color = AlgionsNavy,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Attendance records are updated in local application state. Backend REST API synchronization endpoints will be linked in the production deployment.",
+                        text = "Attendance is saved directly for this class once submitted.",
                         color = AlgionsSlate,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -1548,7 +1550,7 @@ private fun SubmissionSuccessContent(
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = "Attendance for ${summary.className} (${summary.section}) has been recorded in the local demo session.",
+            text = "Attendance for ${summary.className} (${summary.section}) has been recorded successfully.",
             color = AlgionsSlate,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,

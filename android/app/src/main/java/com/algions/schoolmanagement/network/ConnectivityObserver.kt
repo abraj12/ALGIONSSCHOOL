@@ -5,42 +5,56 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
+data class ConnectivityStatus(
+    val isOnline: Boolean,
+    val refresh: () -> Unit,
+)
+
 /**
- * Tracks whether the device currently has a usable internet connection
- * (not just a Wi-Fi/mobile radio link). Backed by [ConnectivityManager]'s
- * callback API so it updates live instead of only on app start.
+ * Tracks whether the device currently has a network interface capable of
+ * reaching servers (including local/emulator/LAN backends without public
+ * internet validation). Dispatches updates to the main looper.
  */
 @Composable
-fun rememberIsOnline(): State<Boolean> {
-    val context = LocalContext.current
+fun rememberConnectivityStatus(): ConnectivityStatus {
+    val context = LocalContext.current.applicationContext
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val isOnline = remember { mutableStateOf(currentlyOnline(context)) }
 
     DisposableEffect(Unit) {
         val connectivityManager =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+        if (connectivityManager == null) {
+            return@DisposableEffect onDispose {}
+        }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                isOnline.value = currentlyOnline(context)
+                mainHandler.post { isOnline.value = true }
             }
 
             override fun onLost(network: Network) {
-                isOnline.value = currentlyOnline(context)
+                mainHandler.post { isOnline.value = currentlyOnline(context, excluding = network) }
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities,
             ) {
-                isOnline.value = currentlyOnline(context)
+                val usable = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                mainHandler.post {
+                    isOnline.value = usable || currentlyOnline(context, excluding = network)
+                }
             }
         }
 
@@ -52,17 +66,25 @@ fun rememberIsOnline(): State<Boolean> {
 
         onDispose {
             connectivityManager.unregisterNetworkCallback(callback)
+            mainHandler.removeCallbacksAndMessages(null)
         }
     }
 
-    return isOnline
+    return ConnectivityStatus(
+        isOnline = isOnline.value,
+        refresh = { isOnline.value = currentlyOnline(context) },
+    )
 }
 
-private fun currentlyOnline(context: Context): Boolean {
+private fun currentlyOnline(context: Context, excluding: Network? = null): Boolean {
     val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
-    val network = connectivityManager.activeNetwork ?: return false
-    val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    val active = connectivityManager.activeNetwork
+    if (active != null && active != excluding) {
+        val caps = connectivityManager.getNetworkCapabilities(active)
+        if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return true
+        }
+    }
+    return false
 }

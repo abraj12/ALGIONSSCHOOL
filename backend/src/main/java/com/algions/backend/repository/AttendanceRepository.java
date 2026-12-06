@@ -9,11 +9,11 @@ import java.util.UUID;
 
 public interface AttendanceRepository extends JpaRepository<Attendance, UUID> {
 
-    List<Attendance> findByStudent_SchoolClass_IdAndAttendanceDate(
+    List<Attendance> findByStudent_SchoolClass_IdAndStudent_ActiveTrueAndAttendanceDate(
         UUID classId, LocalDate date
     );
 
-    List<Attendance> findByStudent_SchoolClass_IdAndAttendanceDateBetween(
+    List<Attendance> findByStudent_SchoolClass_IdAndStudent_ActiveTrueAndAttendanceDateBetween(
         UUID classId, LocalDate start, LocalDate end
     );
 

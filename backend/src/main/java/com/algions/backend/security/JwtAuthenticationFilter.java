@@ -41,18 +41,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = header.substring(7);
 
             try {
-                if (jwtService.isTokenValid(token)) {
-                    String email = jwtService.extractEmail(token);
+                String email = jwtService.extractEmail(token);
+                if (email != null &&
+                        SecurityContextHolder.getContext()
+                                .getAuthentication() == null) {
 
                     Teacher teacher = teacherRepository
                             .findByEmail(email)
                             .filter(Teacher::isActive)
                             .orElse(null);
 
-                    if (teacher != null &&
-                            SecurityContextHolder.getContext()
-                                    .getAuthentication() == null) {
-
+                    if (teacher != null) {
                         var authentication =
                                 new UsernamePasswordAuthenticationToken(
                                         teacher.getEmail(),

@@ -91,6 +91,7 @@ class MarkAttendanceStateHolder(
     initialClass: AssignedClass? = null,
     private val repository: TeacherDashboardRepository,
     private val scope: CoroutineScope,
+    private val onAuthExpired: () -> Unit = {},
 ) {
     var state by mutableStateOf(
         MarkAttendanceUiState(
@@ -117,8 +118,10 @@ class MarkAttendanceStateHolder(
         loadClassRoster(cls)
     }
 
-    private fun loadClassRoster(cls: AssignedClass) {
-        state = state.copy(isLoadingRoster = true, networkErrorMessage = null)
+    private fun loadClassRoster(cls: AssignedClass, showLoading: Boolean = true) {
+        if (showLoading) {
+            state = state.copy(isLoadingRoster = true, networkErrorMessage = null)
+        }
         scope.launch {
             when (val result = repository.getStudentAttendanceRecords(cls.id)) {
                 is NetworkResult.Success -> {
@@ -130,6 +133,10 @@ class MarkAttendanceStateHolder(
                     preSelectAllSnapshot = null
                 }
                 is NetworkResult.Error -> {
+                    if (result.isAuthExpired) {
+                        onAuthExpired()
+                        return@launch
+                    }
                     state = state.copy(isLoadingRoster = false, networkErrorMessage = result.message)
                 }
             }
@@ -170,10 +177,14 @@ class MarkAttendanceStateHolder(
                         "${outcome.studentName} marked present."
                     }
                     state = state.copy(lastQrScanMessage = message)
-                    // Re-sync the roster so the manual list reflects the scan too.
-                    loadClassRoster(state.selectedClass!!)
+                    // Re-sync silently so the camera preview stays mounted without flicker.
+                    state.selectedClass?.let { loadClassRoster(it, showLoading = false) }
                 }
                 is NetworkResult.Error -> {
+                    if (result.isAuthExpired) {
+                        onAuthExpired()
+                        return@launch
+                    }
                     state = state.copy(lastQrScanMessage = result.message)
                 }
             }
@@ -243,6 +254,10 @@ class MarkAttendanceStateHolder(
                     onCompleted(result.data)
                 }
                 is NetworkResult.Error -> {
+                    if (result.isAuthExpired) {
+                        onAuthExpired()
+                        return@launch
+                    }
                     // Stay on the review step -- never show a success state
                     // before the server has actually confirmed it.
                     state = state.copy(isSubmitting = false, networkErrorMessage = result.message)
@@ -258,14 +273,16 @@ fun rememberMarkAttendanceStateHolder(
     assignedClasses: List<AssignedClass>,
     initialClass: AssignedClass? = null,
     repository: TeacherDashboardRepository,
+    onAuthExpired: () -> Unit = {},
 ): MarkAttendanceStateHolder {
     val scope = rememberCoroutineScope()
-    return remember(assignedClasses, initialClass?.id) {
+    return remember(initialClass?.id, repository) {
         MarkAttendanceStateHolder(
             initialClasses = assignedClasses,
             initialClass = initialClass,
             repository = repository,
             scope = scope,
+            onAuthExpired = onAuthExpired,
         )
     }
 }
