@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: algions-school-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    autoDeployTrigger: commit
+    healthCheckPath: /api/v1/health
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
+      ignoredPaths:
+        - android/**
+        - docs/**
+        - "**/*.md"
+    envVars:
+      # Managed externally on Neon PostgreSQL (prompted on initial Blueprint creation;
+      # subsequent updates to sync: false values must be managed in the Render Dashboard).
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: SPRING_DATASOURCE_DRIVER_CLASS_NAME
+        value: org.postgresql.Driver
+      - key: SPRING_JPA_DATABASE_PLATFORM
+        value: org.hibernate.dialect.PostgreSQLDialect
+      - key: SPRING_JPA_HIBERNATE_DDL_AUTO
+        value: update
+      - key: SPRING_JPA_SHOW_SQL
+        value: "false"
+      # Generates a random Base64-encoded 256-bit HMAC secret compatible with JwtService.
+      - key: JWT_SECRET
+        generateValue: true
+      # Initial teacher bootstrap account (prompted on initial Blueprint creation).
+      - key: BOOTSTRAP_TEACHER_EMAIL
+        sync: false
+      - key: BOOTSTRAP_TEACHER_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_TEACHER_NAME
+        sync: false
+      # Disable synthetic demo classes/students in production.
+      - key: APP_DEMO_DATA_ENABLED
+        value: "false"

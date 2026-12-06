@@ -11,6 +11,7 @@ import com.algions.backend.repository.TeacherRepository;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -28,6 +29,12 @@ import java.util.UUID;
  * on an ID card). Runs once: it skips a class that already has students.
  */
 @Configuration
+@ConditionalOnProperty(
+        prefix = "app.demo-data",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true
+)
 public class DemoDataSeeder {
 
     private record ScheduleSeed(DayOfWeek day, LocalTime start, LocalTime end) {}
@@ -66,8 +73,9 @@ public class DemoDataSeeder {
                 return;
             }
 
-            if (!schoolClassRepository.findByTeacher_Id(teacher.getId()).isEmpty()) {
-                System.out.println("Demo classes already exist, skipping seed.");
+            if (schoolClassRepository.count() > 0
+                    || !schoolClassRepository.findByTeacher_Id(teacher.getId()).isEmpty()) {
+                System.out.println("School classes already exist, skipping demo seed.");
                 return;
             }
 

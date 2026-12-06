@@ -9,18 +9,23 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.Locale;
+
 @Configuration
 public class TeacherBootstrap {
 
-    // Synthetic demo account for reviewers/graders. Override with real
-    // env vars (BOOTSTRAP_TEACHER_EMAIL/PASSWORD/NAME) in any shared environment.
-    @Value("${BOOTSTRAP_TEACHER_EMAIL:teacher@algions.edu}")
+    @Value("${app.demo-data.enabled:true}")
+    private boolean demoDataEnabled;
+
+    // Synthetic demo fallback is only used when app.demo-data.enabled=true (local dev).
+    // In production (APP_DEMO_DATA_ENABLED=false), explicit env vars are required.
+    @Value("${BOOTSTRAP_TEACHER_EMAIL:}")
     private String bootstrapEmail;
 
-    @Value("${BOOTSTRAP_TEACHER_PASSWORD:AlgionsDemo@2026}")
+    @Value("${BOOTSTRAP_TEACHER_PASSWORD:}")
     private String bootstrapPassword;
 
-    @Value("${BOOTSTRAP_TEACHER_NAME:Demo Teacher}")
+    @Value("${BOOTSTRAP_TEACHER_NAME:}")
     private String bootstrapName;
 
     @Bean
@@ -30,9 +35,9 @@ public class TeacherBootstrap {
             PasswordEncoder passwordEncoder) {
 
         return args -> {
-            String email = bootstrapEmail;
-            String password = bootstrapPassword;
-            String name = bootstrapName;
+            String email = resolveSetting(bootstrapEmail, "teacher@algions.edu");
+            String password = resolveSetting(bootstrapPassword, "AlgionsDemo@2026");
+            String name = resolveSetting(bootstrapName, "Demo Teacher");
 
             if (email == null || password == null || name == null
                     || email.isBlank() || password.isBlank() || name.isBlank()) {
@@ -42,7 +47,7 @@ public class TeacherBootstrap {
                 return;
             }
 
-            email = email.trim().toLowerCase();
+            email = email.trim().toLowerCase(Locale.ROOT);
 
             if (teacherRepository.existsByEmail(email)) {
                 System.out.println("Initial teacher already exists.");
@@ -66,6 +71,13 @@ public class TeacherBootstrap {
 
             System.out.println("Initial teacher account created successfully.");
         };
+    }
+
+    private String resolveSetting(String configured, String localDemoDefault) {
+        if (configured != null && !configured.isBlank()) {
+            return configured;
+        }
+        return demoDataEnabled ? localDemoDefault : null;
     }
 }
 

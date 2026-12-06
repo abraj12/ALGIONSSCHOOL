@@ -37,12 +37,13 @@ All endpoints except `/api/v1/health` and `/api/v1/auth/login` require
 A teacher can only ever see or mark attendance for their own assigned classes
 (enforced server-side, not just hidden in the UI).
 
-## Deploying (Render, free tier)
-This backend includes a `Dockerfile` and `render.yaml`:
-1. Deploy on Render using `Dockerfile` and `render.yaml` (or run the Docker image on any container host).
-2. Render builds the Docker image and gives you a public HTTPS URL.
-3. Put that URL into the Android app's `API_BASE_URL`
-   (`app/src/main/java/com/algions/schoolmanagement/network/ApiClient.kt`) and rebuild the APK.
+## Deploying (Render Blueprint + Neon PostgreSQL)
+Deployment is configured via the root [`render.yaml`](../render.yaml) Blueprint
+and [`backend/Dockerfile`](Dockerfile). See
+[`docs/RENDER_DEPLOYMENT.md`](../docs/RENDER_DEPLOYMENT.md) for the full setup
+guide (connecting GitHub, Neon PostgreSQL JDBC/SSL env vars, JWT secret
+generation, and updating Android `API_BASE_URL` in
+`app/src/main/java/com/algions/schoolmanagement/network/ApiClient.kt`).
 
 ## Known limitations
 - H2 is in-memory: data resets whenever the service restarts (fine for a demo/assessment).
