@@ -1,0 +1,3 @@
+# Prevent R8 from moving obfuscated classes out of their original packages.
+# This avoids package-access violations during AndroidX Startup / WorkManager initialization.
+-dontrepackage
