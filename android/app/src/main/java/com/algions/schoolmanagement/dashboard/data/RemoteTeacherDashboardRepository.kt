@@ -37,15 +37,22 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-class RemoteTeacherDashboardRepository @JvmOverloads constructor(
+class RemoteTeacherDashboardRepository internal constructor(
     private val api: AlgionsApi,
     private val sessionProvider: () -> TeacherSession?,
-    private val todayProvider: () -> LocalDate = { SchoolClock.today() },
+    private val todayProvider: () -> LocalDate,
 ) : TeacherDashboardRepository {
+
+    constructor(api: AlgionsApi, sessionProvider: () -> TeacherSession?) : this(
+        api = api,
+        sessionProvider = sessionProvider,
+        todayProvider = { SchoolClock.today() },
+    )
 
     constructor(api: AlgionsApi, tokenStore: TokenStore) : this(
         api = api,
         sessionProvider = { tokenStore.load() },
+        todayProvider = { SchoolClock.today() },
     )
 
     private val _dashboardState = MutableStateFlow(emptyDashboardState())
