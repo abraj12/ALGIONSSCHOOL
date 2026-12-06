@@ -91,12 +91,46 @@ jobs:
           cache-dependency-path: android/gradle/libs.versions.toml
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: |
-            platform-tools
-            platforms;android-37.0
-            build-tools;36.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "${SDK_ROOT}" ]]; then
+            echo "::error::Android SDK root not found on runner."
+            exit 1
+          fi
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+
+          SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -z "${SDKMANAGER}" ]]; then
+            SDKMANAGER="$(find "${SDK_ROOT}" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [[ -z "${SDKMANAGER}" ]]; then
+            echo "::error::sdkmanager binary not found under ${SDK_ROOT}."
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
+          set -o pipefail
+
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "platform-tools" "build-tools;36.0.0"
+
+          API37_PKG="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --list 2>/dev/null | awk '/^[[:space:]]*platforms;android-37(\.[0-9]+)?[[:space:]]+\|/ {print $1; exit}' || true)"
+          if [[ -n "${API37_PKG}" ]]; then
+            echo "Installing Android 37 SDK package: ${API37_PKG}"
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${API37_PKG}"
+          else
+            API37_PREVIEW_PKG="$("${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 --list 2>/dev/null | awk '/^[[:space:]]*platforms;android-37(\.[0-9]+)?[[:space:]]+\|/ {print $1; exit}' || true)"
+            if [[ -n "${API37_PREVIEW_PKG}" ]]; then
+              echo "Installing Android 37 preview SDK package: ${API37_PREVIEW_PKG}"
+              "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 --install "${API37_PREVIEW_PKG}"
+            else
+              echo "::warning::No platforms;android-37* package found via sdkmanager --list; Gradle will resolve SDK packages using accepted licenses."
+            fi
+          fi
 
       - name: Decode Android release keystore into runner temp
         env:
