@@ -1,0 +1,252 @@
+name: Android Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, Verify & Publish Signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Validate release tag, version, and Firebase client config
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${TAG}'. Expected SemVer format such as v1.0.0 or v1.0.0-rc.1."
+            exit 1
+          fi
+
+          TAG_VERSION="${TAG#v}"
+          IS_PRERELEASE="false"
+          if [[ -n "${BASH_REMATCH[2]:-}" ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          GRADLE_VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' android/app/build.gradle.kts | head -n 1)"
+          GRADLE_VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' android/app/build.gradle.kts | head -n 1)"
+
+          if [[ -z "${GRADLE_VERSION_NAME}" || -z "${GRADLE_VERSION_CODE}" ]]; then
+            echo "::error::Could not read versionName or versionCode from android/app/build.gradle.kts."
+            exit 1
+          fi
+
+          if [[ "${GRADLE_VERSION_NAME}" != "${TAG_VERSION}" ]]; then
+            echo "::error::Git tag version '${TAG_VERSION}' (${TAG}) does not match android/app/build.gradle.kts versionName '${GRADLE_VERSION_NAME}'."
+            exit 1
+          fi
+
+          if [[ ! -f android/app/google-services.json ]]; then
+            echo "::error::android/app/google-services.json is missing; release APK would lack FCM configuration."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${TAG_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${GRADLE_VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate required signing secrets
+        env:
+          HAS_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ "${HAS_KEYSTORE_BASE64}" == "true" ]] || missing+=("ANDROID_KEYSTORE_BASE64")
+          [[ "${HAS_KEYSTORE_PASSWORD}" == "true" ]] || missing+=("ANDROID_KEYSTORE_PASSWORD")
+          [[ "${HAS_KEY_ALIAS}" == "true" ]] || missing+=("ANDROID_KEY_ALIAS")
+          [[ "${HAS_KEY_PASSWORD}" == "true" ]] || missing+=("ANDROID_KEY_PASSWORD")
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required GitHub Actions secret(s): ${missing[*]}. Configure them under Repository Settings -> Secrets and variables -> Actions (see docs/ANDROID_RELEASE_SIGNING.md)."
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+          cache-dependency-path: android/gradle/libs.versions.toml
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37.0
+            build-tools;36.0.0
+
+      - name: Decode Android release keystore into runner temp
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/algions-school-release.jks"
+          printf '%s' "${KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
+          if [[ ! -s "${KEYSTORE_FILE}" ]]; then
+            echo "::error::Decoded keystore file is empty."
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Run unit tests, Android Lint, and assemble signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon clean testDebugUnitTest lintDebug assembleRelease
+
+      - name: Verify signed APK, package metadata, and stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
+
+          SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+
+          if [[ -f "${UNSIGNED_APK}" ]]; then
+            echo "::error::Unexpected unsigned APK generated at ${UNSIGNED_APK}."
+            exit 1
+          fi
+
+          if [[ ! -s "${SIGNED_APK}" ]]; then
+            echo "::error::Signed release APK missing at ${SIGNED_APK}."
+            exit 1
+          fi
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+          if [[ -z "${APKSIGNER}" || -z "${AAPT2}" ]]; then
+            echo "::error::Android build-tools (apksigner / aapt2) not found under ${ANDROID_HOME}/build-tools."
+            exit 1
+          fi
+
+          echo "=== Verifying APK Signature ==="
+          SIGN_INFO="$("${APKSIGNER}" verify --verbose --print-certs "${SIGNED_APK}")"
+          printf '%s\n' "${SIGN_INFO}"
+          if ! printf '%s\n' "${SIGN_INFO}" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"; then
+            echo "::error::APK Signature Scheme v2 verification failed."
+            exit 1
+          fi
+
+          echo "=== Verifying APK Badging & BuildConfig ==="
+          BADGING="$("${AAPT2}" dump badging "${SIGNED_APK}")"
+          printf '%s\n' "${BADGING}" | head -n 15
+
+          grep -q "name='com.algions.schoolmanagement'" <<<"${BADGING}"
+          grep -q "versionCode='${VERSION_CODE}'" <<<"${BADGING}"
+          grep -q "versionName='${VERSION}'" <<<"${BADGING}"
+          grep -qE "(minSdkVersion|sdkVersion):'26'" <<<"${BADGING}"
+          grep -q "targetSdkVersion:'37'" <<<"${BADGING}"
+
+          BUILD_CONFIG="android/app/build/generated/source/buildConfig/release/com/algions/schoolmanagement/BuildConfig.java"
+          if [[ ! -f "${BUILD_CONFIG}" ]]; then
+            echo "::error::Generated release BuildConfig missing at ${BUILD_CONFIG}."
+            exit 1
+          fi
+          grep -q 'API_BASE_URL = "https://algions-school-backend.onrender.com/"' "${BUILD_CONFIG}"
+          grep -q 'FCM_CONFIGURED = true' "${BUILD_CONFIG}"
+
+          CERT_SHA256="$(printf '%s\n' "${SIGN_INFO}" | sed -nE 's/.*certificate SHA-256 digest: ([0-9a-fA-F:]+).*/\1/p' | head -n 1)"
+          CERT_SHA1="$(printf '%s\n' "${SIGN_INFO}" | sed -nE 's/.*certificate SHA-1 digest: ([0-9a-fA-F:]+).*/\1/p' | head -n 1)"
+
+          RELEASE_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "${RELEASE_DIR}"
+          APK_NAME="ALGIONS-SCHOOL-${TAG}.apk"
+          SHA_NAME="${APK_NAME}.sha256"
+
+          cp "${SIGNED_APK}" "${RELEASE_DIR}/${APK_NAME}"
+          (
+            cd "${RELEASE_DIR}"
+            sha256sum "${APK_NAME}" > "${SHA_NAME}"
+            sha256sum -c "${SHA_NAME}"
+          )
+
+          APK_SHA256="$(awk '{print $1}' "${RELEASE_DIR}/${SHA_NAME}")"
+          APK_SIZE_BYTES="$(wc -c < "${RELEASE_DIR}/${APK_NAME}")"
+
+          if [[ ! -s "${RELEASE_DIR}/${APK_NAME}" || ! -s "${RELEASE_DIR}/${SHA_NAME}" ]]; then
+            echo "::error::Staged release asset files are missing or empty."
+            exit 1
+          fi
+
+          cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
+          ## ALGIONS SCHOOL ${TAG}
+
+          Official signed release APK for the **ALGIONS SCHOOL — Teacher App**.
+
+          ### Package Details
+          - **Version:** \`${VERSION}\` (versionCode \`${VERSION_CODE}\`)
+          - **Package ID:** \`com.algions.schoolmanagement\`
+          - **Minimum Android:** Android 8.0 Oreo (API 26)
+          - **Target SDK:** API 37
+          - **Production Backend:** \`https://algions-school-backend.onrender.com/\`
+          - **APK SHA-256:** \`${APK_SHA256}\`
+          - **Signing Cert SHA-256:** \`${CERT_SHA256:-unavailable}\`
+
+          ### Install & Update
+          1. Download \`${APK_NAME}\` from the **Assets** section below.
+          2. Open the APK on your Android device (Android 8.0 or newer). Allow **Install unknown apps** for your browser or file manager if prompted.
+          3. Future releases signed with the same release key update in place without losing your session or notification preferences.
+
+          > **Note:** An active internet connection and valid teacher account credentials are required to sign in.
+          EOF
+
+          {
+            echo "### Signed Release Verification (${TAG})"
+            echo "- **APK:** \`${APK_NAME}\` (${APK_SIZE_BYTES} bytes)"
+            echo "- **APK SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Signing Cert SHA-256:** \`${CERT_SHA256:-unavailable}\`"
+            echo "- **Signing Cert SHA-1:** \`${CERT_SHA1:-unavailable}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "ALGIONS SCHOOL ${{ steps.meta.outputs.tag }}"
+          body_path: ${{ runner.temp }}/release-notes.md
+          draft: false
+          prerelease: ${{ steps.meta.outputs.is_prerelease }}
+          generate_release_notes: false
+          files: |
+            ${{ runner.temp }}/release-assets/ALGIONS-SCHOOL-${{ steps.meta.outputs.tag }}.apk
+            ${{ runner.temp }}/release-assets/ALGIONS-SCHOOL-${{ steps.meta.outputs.tag }}.apk.sha256
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/algions-school-release.jks"

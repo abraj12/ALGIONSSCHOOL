@@ -13,6 +13,7 @@ business data anywhere in the UI.
 
 ## Table of contents
 
+- [Download ALGIONS SCHOOL (Android APK)](#download-algions-school-android-apk)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
@@ -21,6 +22,27 @@ business data anywhere in the UI.
 - [API reference](#api-reference)
 - [Security](#security)
 - [Known limitations](#known-limitations)
+
+---
+
+## Download ALGIONS SCHOOL (Android APK)
+
+Download the latest signed Android release APK directly from GitHub Releases:
+
+- **Latest Release:** https://github.com/abraj12/ALGIONSSCHOOL/releases/latest
+- **Requirements:** Android 8.0 Oreo (API 26) or newer, active internet connection, and valid teacher credentials.
+
+### Install on Android
+1. Open https://github.com/abraj12/ALGIONSSCHOOL/releases/latest on your Android phone.
+2. Under **Assets**, tap `ALGIONS-SCHOOL-v*.apk` to download it (optional: verify integrity against the accompanying `.sha256` file).
+3. Tap the downloaded APK and allow **Install unknown apps** for your browser or file manager if Android prompts you.
+4. Open **ALGIONS SCHOOL** and sign in with your teacher account.
+
+### Upgrading Later
+- Future tagged releases are signed with the same permanent release certificate, so new APKs update cleanly **in place** without losing your local notification preferences or session.
+- If you previously installed a local **debug** build from Android Studio, uninstall that debug build once before installing the official signed release APK.
+
+> Maintainers: see [`docs/ANDROID_RELEASE_SIGNING.md`](docs/ANDROID_RELEASE_SIGNING.md) for keystore generation, GitHub Secrets setup, and creating tagged releases (`v*`).
 
 ---
 
@@ -175,8 +197,9 @@ Start the local backend above, then open `android/` in Android Studio and
 run it. Debug builds connect to `http://10.0.2.2:8080/` (override via
 `-PdevApiBaseUrl=...`), and release builds connect to
 `https://algions-school-backend.onrender.com/`. See
-[`docs/FCM_SHOWCASE_SETUP.md`](docs/FCM_SHOWCASE_SETUP.md) for adding
-`android/app/google-services.json` and Firebase Admin credentials on Render.
+[`docs/FCM_SHOWCASE_SETUP.md`](docs/FCM_SHOWCASE_SETUP.md) for Firebase Cloud
+Messaging setup and [`docs/ANDROID_RELEASE_SIGNING.md`](docs/ANDROID_RELEASE_SIGNING.md)
+for release APK signing and tagged GitHub Releases.
 
 ---
 
@@ -218,6 +241,11 @@ Full request/response shapes are documented in
   (AES-256-GCM) — never in plain text, never logged.
 - **Stateless auth.** The backend keeps no server-side session; every
   request is authenticated independently from its bearer token.
+- **Fail-safe release signing.** Signed APK builds require external keystore
+  credentials (`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`); `assembleRelease` aborts cleanly
+  if signing credentials are absent rather than producing an unsigned APK. See
+  [`docs/ANDROID_RELEASE_SIGNING.md`](docs/ANDROID_RELEASE_SIGNING.md).
 
 ---
 

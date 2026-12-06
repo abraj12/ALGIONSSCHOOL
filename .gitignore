@@ -1,0 +1,57 @@
+# Local environment files and secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# Android release signing keystores, certificates, and credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+keystore.properties
+signing.properties
+android/keystores/
+keystores/
+AndroidSigning/
+*-release-key*
+release-keystore*
+
+# Firebase Admin SDK / GCP service account private keys
+# NOTE: android/app/google-services.json is public Android Firebase client config and must remain tracked for CI FCM builds.
+firebase-service-account*.json
+service-account*.json
+*-firebase-adminsdk-*.json
+firebase-admin*.json
+
+# Gradle & Android build outputs
+.gradle/
+**/.gradle/
+**/build/
+/build
+captures/
+/captures
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local SDK paths
+local.properties
+/local.properties
+android/local.properties
+
+# Maven / Java Backend build outputs
+target/
+backend/target/
+*.log
+
+# IDE & OS metadata
+*.iml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
