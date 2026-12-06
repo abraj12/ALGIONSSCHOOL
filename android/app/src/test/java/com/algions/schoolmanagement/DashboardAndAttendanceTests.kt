@@ -2,10 +2,12 @@ package com.algions.schoolmanagement
 
 import com.algions.schoolmanagement.auth.TeacherSession
 import com.algions.schoolmanagement.dashboard.AssignedClass
+import com.algions.schoolmanagement.dashboard.AttendanceSessionSummary
 import com.algions.schoolmanagement.dashboard.AttendanceSummaryState
 import com.algions.schoolmanagement.dashboard.StudentAttendanceRecord
 import com.algions.schoolmanagement.dashboard.StudentAttendanceStatus
 import com.algions.schoolmanagement.dashboard.attendance.MarkAttendanceStateHolder
+import com.algions.schoolmanagement.dashboard.attendance.MarkAttendanceStep
 import com.algions.schoolmanagement.dashboard.data.QrCheckInOutcome
 import com.algions.schoolmanagement.dashboard.data.RemoteTeacherDashboardRepository
 import com.algions.schoolmanagement.dashboard.data.SyntheticDemoDashboardRepository
@@ -22,6 +24,8 @@ import com.algions.schoolmanagement.network.QrCheckInRequest
 import com.algions.schoolmanagement.network.QrCheckInResponseDto
 import com.algions.schoolmanagement.network.ScheduleSlotDto
 import com.algions.schoolmanagement.network.StudentAttendanceDto
+import com.algions.schoolmanagement.network.safeApiCall
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +39,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
+import java.net.SocketTimeoutException
 
 class DashboardAndAttendanceTests {
 
@@ -196,6 +201,73 @@ class DashboardAndAttendanceTests {
         assertEquals("Late", repoOk.getClassRoster("c1")[1].status)
         assertEquals(1, state.history.size)
         assertEquals(50.0f, state.attendance.markedAttendancePercentage, 0.01f)
+    }
+
+    @Test
+    fun safeApiCallHandles401ExpiryAndTimeouts() = runBlocking {
+        val expiredResult = safeApiCall<List<ClassDto>> {
+            Response.error(
+                401,
+                "{\"status\":401,\"message\":\"Session expired\"}".toResponseBody("application/json".toMediaType()),
+            )
+        }
+        assertTrue(expiredResult is NetworkResult.Error)
+        assertTrue((expiredResult as NetworkResult.Error).isAuthExpired)
+        assertEquals("Session expired", expiredResult.message)
+
+        val timeoutResult = safeApiCall<List<ClassDto>> {
+            throw SocketTimeoutException("timeout")
+        }
+        assertTrue(timeoutResult is NetworkResult.Error)
+        assertFalse((timeoutResult as NetworkResult.Error).isAuthExpired)
+    }
+
+    @Test
+    fun duplicateInFlightQrScanIsIgnoredAndManualSubmissionReachesSuccessStep() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var qrCalls = 0
+        var submitCalls = 0
+        val student = StudentAttendanceRecord("s1", 1, "Aarav", StudentAttendanceStatus.UNMARKED)
+
+        val repo = object : TeacherDashboardRepository {
+            override val dashboardState = MutableStateFlow(SyntheticDemoDashboardRepository().dashboardState.value)
+            override suspend fun refresh(): NetworkResult<Unit> = NetworkResult.Success(Unit)
+            override suspend fun getStudentAttendanceRecords(classId: String) =
+                NetworkResult.Success(listOf(student))
+            override suspend fun submitIndividualClassAttendance(
+                classId: String,
+                records: List<StudentAttendanceRecord>,
+            ): NetworkResult<AttendanceSessionSummary> {
+                submitCalls++
+                return NetworkResult.Success(
+                    AttendanceSessionSummary(classId, "Grade 10", "A", "Math", 1, 1, 0, 0, 0)
+                )
+            }
+            override suspend fun checkInByQrCode(classId: String, qrCode: String): NetworkResult<QrCheckInOutcome> {
+                qrCalls++
+                gate.await()
+                return NetworkResult.Success(QrCheckInOutcome("Aarav", alreadyMarked = false))
+            }
+            override fun getClassRoster(classId: String) = emptyList<com.algions.schoolmanagement.dashboard.StudentRosterItem>()
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cls = AssignedClass("c1", "Grade 10", "A", "Math", 1, "", "204")
+        val holder = MarkAttendanceStateHolder(listOf(cls), cls, repo, scope)
+
+        holder.checkInByQrCode("QR-1")
+        holder.checkInByQrCode("QR-1") // In-flight duplicate must be ignored
+        assertEquals(1, qrCalls)
+        gate.complete(Unit)
+
+        holder.updateStudentStatus("s1", StudentAttendanceStatus.PRESENT)
+        assertTrue(holder.proceedToReview())
+        holder.submitAttendance {}
+        holder.submitAttendance {} // Duplicate tap after submission must be ignored
+
+        assertEquals(1, submitCalls)
+        assertEquals(MarkAttendanceStep.SUBMISSION_SUCCESS, holder.state.currentStep)
+        assertTrue(holder.state.isSubmittedLocally)
     }
 
     private open class FakeAlgionsApi : AlgionsApi {

@@ -17,12 +17,14 @@ import com.algions.backend.repository.SchoolClassRepository;
 import com.algions.backend.repository.StudentRepository;
 import com.algions.backend.repository.TeacherRepository;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,21 +40,24 @@ public class AttendanceService {
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
     private final AttendanceRepository attendanceRepository;
+    private final ZoneId schoolZone;
 
     public AttendanceService(
             SchoolClassRepository schoolClassRepository,
             StudentRepository studentRepository,
             TeacherRepository teacherRepository,
-            AttendanceRepository attendanceRepository) {
+            AttendanceRepository attendanceRepository,
+            @Value("${app.timezone:Asia/Kolkata}") String timezone) {
 
         this.schoolClassRepository = schoolClassRepository;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.attendanceRepository = attendanceRepository;
+        this.schoolZone = ZoneId.of(timezone);
     }
 
     private Teacher requireTeacher(String email) {
-        return teacherRepository.findByEmail(email)
+        return teacherRepository.findByEmailIgnoreCase(email)
                 .filter(Teacher::isActive)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
@@ -77,7 +82,7 @@ public class AttendanceService {
         Teacher teacher = requireTeacher(teacherEmail);
         requireOwnedClass(classId, teacher);
 
-        LocalDate target = date != null ? date : LocalDate.now();
+        LocalDate target = date != null ? date : LocalDate.now(schoolZone);
 
         List<Student> students = studentRepository
                 .findBySchoolClass_IdAndActiveTrueOrderByRollNumberAsc(classId);
@@ -98,7 +103,7 @@ public class AttendanceService {
 
         Teacher teacher = requireTeacher(teacherEmail);
         SchoolClass schoolClass = requireOwnedClass(classId, teacher);
-        LocalDate date = request.dateOrToday();
+        LocalDate date = request.dateOrToday(schoolZone);
 
         Map<UUID, Student> activeById = studentRepository
                 .findBySchoolClass_IdAndActiveTrueOrderByRollNumberAsc(classId)
@@ -133,7 +138,7 @@ public class AttendanceService {
 
         Teacher teacher = requireTeacher(teacherEmail);
         SchoolClass schoolClass = requireOwnedClass(classId, teacher);
-        LocalDate targetDate = request.dateOrToday();
+        LocalDate targetDate = request.dateOrToday(schoolZone);
 
         Student student = studentRepository
                 .findByQrCodeAndSchoolClass_IdAndActiveTrue(
@@ -172,7 +177,7 @@ public class AttendanceService {
         requireOwnedClass(classId, teacher);
 
         int safeDays = Math.max(1, Math.min(days, 60));
-        LocalDate end = LocalDate.now();
+        LocalDate end = LocalDate.now(schoolZone);
         LocalDate start = end.minusDays(safeDays - 1L);
 
         List<Attendance> records = attendanceRepository

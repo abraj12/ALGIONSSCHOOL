@@ -22,7 +22,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            val devApiBaseUrl = (project.findProperty("devApiBaseUrl") as? String) ?: "http://10.0.2.2:8080/"
+            buildConfigField("String", "API_BASE_URL", "\"$devApiBaseUrl\"")
+        }
         release {
+            buildConfigField("String", "API_BASE_URL", "\"https://algions-school-backend.onrender.com/\"")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -37,6 +42,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -49,7 +55,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation("androidx.compose.material:material-icons-extended")
+    implementation(libs.androidx.compose.material.icons.extended)
 
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)

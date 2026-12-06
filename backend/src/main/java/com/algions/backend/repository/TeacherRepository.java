@@ -12,5 +12,9 @@ public interface TeacherRepository
 
     Optional<Teacher> findByEmail(String email);
 
+    Optional<Teacher> findByEmailIgnoreCase(String email);
+
     boolean existsByEmail(String email);
+
+    boolean existsByEmailIgnoreCase(String email);
 }

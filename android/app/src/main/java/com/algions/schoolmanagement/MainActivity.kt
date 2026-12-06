@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,7 +111,9 @@ fun LoginScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
 
-    var email by remember { mutableStateOf("teacher@algions.edu") }
+    var email by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "teacher@algions.edu" else "")
+    }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
@@ -201,7 +204,9 @@ fun LoginScreen(
                     onValueChange = { email = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("teacher@algions.edu") },
+                    placeholder = {
+                        Text(if (BuildConfig.DEBUG) "teacher@algions.edu" else "name@school.edu")
+                    },
                     shape = RoundedCornerShape(12.dp),
                 )
 
@@ -245,13 +250,15 @@ fun LoginScreen(
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                if (BuildConfig.DEBUG) {
+                    Spacer(Modifier.height(18.dp))
 
-                Text(
-                    "Demo credentials: teacher@algions.edu / AlgionsDemo@2026",
-                    fontSize = 10.sp,
-                    color = Muted,
-                )
+                    Text(
+                        "Demo credentials: teacher@algions.edu / AlgionsDemo@2026",
+                        fontSize = 10.sp,
+                        color = Muted,
+                    )
+                }
             }
         }
 

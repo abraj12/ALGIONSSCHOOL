@@ -47,7 +47,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                 .getAuthentication() == null) {
 
                     Teacher teacher = teacherRepository
-                            .findByEmail(email)
+                            .findByEmailIgnoreCase(email)
                             .filter(Teacher::isActive)
                             .orElse(null);
 

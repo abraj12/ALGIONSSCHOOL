@@ -49,7 +49,7 @@ public class TeacherBootstrap {
 
             email = email.trim().toLowerCase(Locale.ROOT);
 
-            if (teacherRepository.existsByEmail(email)) {
+            if (teacherRepository.existsByEmailIgnoreCase(email)) {
                 System.out.println("Initial teacher already exists.");
                 return;
             }

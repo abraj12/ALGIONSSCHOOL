@@ -48,3 +48,6 @@ services:
       # Disable synthetic demo classes/students in production.
       - key: APP_DEMO_DATA_ENABLED
         value: "false"
+      # School calendar timezone (prevents UTC midnight drift).
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata

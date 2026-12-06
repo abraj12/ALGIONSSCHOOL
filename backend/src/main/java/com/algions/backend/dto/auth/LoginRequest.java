@@ -14,4 +14,10 @@ public record LoginRequest(
     @Size(min = 8, max = 72)
     String password
 
-) {}
+) {
+    public LoginRequest {
+        if (email != null) {
+            email = email.trim();
+        }
+    }
+}

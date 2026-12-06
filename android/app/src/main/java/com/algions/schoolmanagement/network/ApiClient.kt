@@ -1,5 +1,6 @@
 package com.algions.schoolmanagement.network
 
+import com.algions.schoolmanagement.BuildConfig
 import com.algions.schoolmanagement.auth.TokenStore
 import com.google.gson.Gson
 import okhttp3.Interceptor
@@ -11,12 +12,11 @@ import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
 /**
- * Base URL for the Spring Boot backend.
- * Defaults to http://10.0.2.2:8080/ for the Android emulator connecting to a
- * locally running backend. Replace with your machine's LAN IP or deployed
- * HTTPS server URL when running on a physical device or in production.
+ * Base URL for the Spring Boot backend, selected per build type via BuildConfig:
+ * - release: https://algions-school-backend.onrender.com/ (HTTPS only)
+ * - debug:   http://10.0.2.2:8080/ (or override via -PdevApiBaseUrl=...)
  */
-const val API_BASE_URL = "http://10.0.2.2:8080/"
+const val API_BASE_URL = BuildConfig.API_BASE_URL
 
 class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -43,9 +43,12 @@ object ApiClient {
         if (existing != null) return existing.create(AlgionsApi::class.java)
 
         val logging = HttpLoggingInterceptor().apply {
-            // Headers only -- never logs the request/response body, so a JWT
-            // or password never ends up in device logs.
-            level = HttpLoggingInterceptor.Level.BASIC
+            // Headers only in debug builds; disabled in release.
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BASIC
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
         }
 
         val client = OkHttpClient.Builder()

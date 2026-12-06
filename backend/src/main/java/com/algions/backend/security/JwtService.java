@@ -13,17 +13,35 @@ import java.util.Date;
 @Service
 public class JwtService {
 
+    private static final String DEV_DEFAULT_SECRET =
+            "QWxnaW9ucy1BSS1MYWJzLVNjaG9vbC1NYW5hZ2VtZW50LURldi1LZXktMjAyNg==";
+
     @Value("${app.jwt.secret}")
     private String secret;
 
     @Value("${app.jwt.expiration}")
     private long expiration;
 
+    @Value("${spring.datasource.url:}")
+    private String datasourceUrl;
+
     private SecretKey signingKey;
 
     @PostConstruct
     void initSigningKey() {
-        this.signingKey = Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret));
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET must be configured.");
+        }
+        boolean isLocalH2 = datasourceUrl != null && datasourceUrl.startsWith("jdbc:h2:");
+        if (!isLocalH2 && DEV_DEFAULT_SECRET.equals(secret.trim())) {
+            throw new IllegalStateException(
+                    "Default development JWT_SECRET must not be used outside local H2.");
+        }
+        byte[] keyBytes = Decoders.BASE64.decode(secret.trim());
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException("JWT_SECRET must decode to at least 256 bits.");
+        }
+        this.signingKey = Keys.hmacShaKeyFor(keyBytes);
     }
 
     private SecretKey getSigningKey() {

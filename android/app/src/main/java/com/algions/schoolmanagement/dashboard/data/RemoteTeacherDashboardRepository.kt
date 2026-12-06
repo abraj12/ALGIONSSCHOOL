@@ -50,7 +50,8 @@ class RemoteTeacherDashboardRepository(
     private val _dashboardState = MutableStateFlow(emptyDashboardState())
     override val dashboardState: StateFlow<DashboardUiState> = _dashboardState.asStateFlow()
 
-    private val rosterCache = mutableMapOf<String, List<StudentRosterItem>>()
+    @Volatile
+    private var rosterCache: Map<String, List<StudentRosterItem>> = emptyMap()
 
     override suspend fun refresh(): NetworkResult<Unit> {
         val session = sessionProvider()
@@ -65,6 +66,7 @@ class RemoteTeacherDashboardRepository(
         val todayDate = LocalDate.now()
         val todayParam = todayDate.toString()
         val assignedClasses = mutableListOf<AssignedClass>()
+        val newRosterCache = mutableMapOf<String, List<StudentRosterItem>>()
         val historyByDate = mutableMapOf<String, MutableList<AttendanceHistoryItemDto>>()
 
         for (dto in classDtos) {
@@ -73,7 +75,7 @@ class RemoteTeacherDashboardRepository(
                 is NetworkResult.Error -> return NetworkResult.Error(rosterResult.message, rosterResult.isAuthExpired)
             }
 
-            rosterCache[dto.id] = roster.map {
+            newRosterCache[dto.id] = roster.map {
                 StudentRosterItem(
                     rollNumber = it.rollNumber.toIntOrNull() ?: 0,
                     studentName = it.name,
@@ -145,6 +147,7 @@ class RemoteTeacherDashboardRepository(
         val totalMarked = totalPresent + totalAbsent + totalLate
         val percentage = if (totalMarked > 0) (totalPresent.toFloat() / totalMarked) * 100f else 0f
 
+        rosterCache = newRosterCache
         _dashboardState.value = DashboardUiState(
             profile = TeacherProfile(
                 id = session.teacherId,

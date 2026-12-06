@@ -28,7 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -278,7 +278,7 @@ private fun MarkAttendanceFlowTopBar(
                     if (currentStep != MarkAttendanceStep.SUBMISSION_SUCCESS) {
                         IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                             Icon(
-                                imageVector = Icons.Outlined.ArrowBack,
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                                 contentDescription = "Back",
                                 tint = AlgionsNavy,
                             )
@@ -798,7 +798,7 @@ private fun StudentRosterStepContent(
                                 modifier = Modifier.height(30.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Undo,
+                                    imageVector = Icons.AutoMirrored.Outlined.Undo,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp),
                                 )

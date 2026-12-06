@@ -66,7 +66,7 @@ public class DemoDataSeeder {
                 return;
             }
 
-            Teacher teacher = teacherRepository.findByEmail(bootstrapEmail.trim().toLowerCase())
+            Teacher teacher = teacherRepository.findByEmailIgnoreCase(bootstrapEmail.trim())
                     .orElse(null);
 
             if (teacher == null) {

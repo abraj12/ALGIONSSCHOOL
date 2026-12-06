@@ -15,6 +15,7 @@ import com.algions.schoolmanagement.dashboard.data.TeacherDashboardRepository
 import com.algions.schoolmanagement.network.NetworkResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** Step progression for the Mark Class Attendance flow */
 enum class MarkAttendanceStep {
@@ -74,7 +75,7 @@ data class MarkAttendanceUiState(
             return roster.filter { student ->
                 student.studentName.lowercase().contains(query) ||
                     student.rollNumber.toString().contains(query) ||
-                    "#%02d".format(student.rollNumber).contains(query) ||
+                    "#%02d".format(Locale.ROOT, student.rollNumber).contains(query) ||
                     student.id.lowercase().contains(query)
             }
         }
@@ -103,6 +104,7 @@ class MarkAttendanceStateHolder(
         private set
 
     private var preSelectAllSnapshot: List<StudentAttendanceRecord>? = null
+    private val inFlightQrCodes = mutableSetOf<String>()
 
     init {
         initialClass?.let { cls -> loadClassRoster(cls) }
@@ -165,28 +167,34 @@ class MarkAttendanceStateHolder(
     /** Called with the raw text decoded from a scanned QR code. */
     fun checkInByQrCode(qrCode: String) {
         val classId = state.selectedClass?.id ?: return
-        if (state.isSubmitting) return
+        val normalizedCode = qrCode.trim()
+        if (normalizedCode.isEmpty() || state.isSubmitting) return
+        if (!inFlightQrCodes.add(normalizedCode)) return
 
         scope.launch {
-            when (val result = repository.checkInByQrCode(classId, qrCode)) {
-                is NetworkResult.Success -> {
-                    val outcome = result.data
-                    val message = if (outcome.alreadyMarked) {
-                        "${outcome.studentName} was already marked present today."
-                    } else {
-                        "${outcome.studentName} marked present."
+            try {
+                when (val result = repository.checkInByQrCode(classId, normalizedCode)) {
+                    is NetworkResult.Success -> {
+                        val outcome = result.data
+                        val message = if (outcome.alreadyMarked) {
+                            "${outcome.studentName} was already marked present today."
+                        } else {
+                            "${outcome.studentName} marked present."
+                        }
+                        state = state.copy(lastQrScanMessage = message)
+                        // Re-sync silently so the camera preview stays mounted without flicker.
+                        state.selectedClass?.let { loadClassRoster(it, showLoading = false) }
                     }
-                    state = state.copy(lastQrScanMessage = message)
-                    // Re-sync silently so the camera preview stays mounted without flicker.
-                    state.selectedClass?.let { loadClassRoster(it, showLoading = false) }
-                }
-                is NetworkResult.Error -> {
-                    if (result.isAuthExpired) {
-                        onAuthExpired()
-                        return@launch
+                    is NetworkResult.Error -> {
+                        if (result.isAuthExpired) {
+                            onAuthExpired()
+                            return@launch
+                        }
+                        state = state.copy(lastQrScanMessage = result.message)
                     }
-                    state = state.copy(lastQrScanMessage = result.message)
                 }
+            } finally {
+                inFlightQrCodes.remove(normalizedCode)
             }
         }
     }

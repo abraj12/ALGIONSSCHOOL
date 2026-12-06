@@ -38,7 +38,7 @@ public class AuthService {
                 .trim()
                 .toLowerCase(Locale.ROOT);
 
-        Teacher teacher = teacherRepository.findByEmail(email)
+        Teacher teacher = teacherRepository.findByEmailIgnoreCase(email)
                 .filter(Teacher::isActive)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,

@@ -2,6 +2,7 @@ package com.algions.schoolmanagement.auth
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -37,13 +38,13 @@ class TokenStore(context: Context) {
     }
 
     fun save(session: TeacherSession) {
-        prefs.edit()
-            .putString(KEY_TOKEN, session.token)
-            .putString(KEY_TEACHER_ID, session.teacherId)
-            .putString(KEY_FULL_NAME, session.fullName)
-            .putString(KEY_EMAIL, session.email)
-            .putString(KEY_ROLE, session.role)
-            .apply()
+        prefs.edit {
+            putString(KEY_TOKEN, session.token)
+            putString(KEY_TEACHER_ID, session.teacherId)
+            putString(KEY_FULL_NAME, session.fullName)
+            putString(KEY_EMAIL, session.email)
+            putString(KEY_ROLE, session.role)
+        }
     }
 
     fun load(): TeacherSession? {
@@ -56,7 +57,7 @@ class TokenStore(context: Context) {
     }
 
     fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
     }
 
     companion object {

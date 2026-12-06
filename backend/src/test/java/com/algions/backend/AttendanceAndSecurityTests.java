@@ -158,4 +158,104 @@ class AttendanceAndSecurityTests {
                         .header("Authorization", "Bearer " + otherToken))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void loginSupportsMixedCaseEmailRejectsBadCredentialsAndInactiveTeacher() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"  TEACHER@ALGIONS.EDU \",\"password\":\"AlgionsDemo@2026\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.email").value("teacher@algions.edu"));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"teacher@algions.edu\",\"password\":\"WrongPassword123\"}"))
+                .andExpect(status().isUnauthorized());
+
+        String inactiveEmail = "inactive-" + UUID.randomUUID() + "@algions.edu";
+        Teacher inactiveTeacher = new Teacher();
+        inactiveTeacher.setFullName("Inactive Teacher");
+        inactiveTeacher.setEmail(inactiveEmail);
+        inactiveTeacher.setPasswordHash(passwordEncoder.encode("StrongPass1234"));
+        inactiveTeacher.setRole("TEACHER");
+        inactiveTeacher.setActive(false);
+        teacherRepository.save(inactiveTeacher);
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + inactiveEmail + "\",\"password\":\"StrongPass1234\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void manualAttendanceRejectsDuplicatesAndPersistsAcrossRosterAndHistory() throws Exception {
+        LocalDate targetDate = LocalDate.now().minusDays(2);
+        String duplicateBody = "{\"date\":\"" + targetDate + "\",\"records\":["
+                + "{\"studentId\":\"" + activeStudent.getId() + "\",\"status\":\"PRESENT\"},"
+                + "{\"studentId\":\"" + activeStudent.getId() + "\",\"status\":\"ABSENT\"}"
+                + "]}";
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(duplicateBody))
+                .andExpect(status().isBadRequest());
+
+        String validBody = "{\"date\":\"" + targetDate + "\",\"records\":["
+                + "{\"studentId\":\"" + activeStudent.getId() + "\",\"status\":\"LATE\"}"
+                + "]}";
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.late").value(1));
+
+        mockMvc.perform(get("/api/v1/classes/" + ownedClass.getId() + "/roster")
+                        .param("date", targetDate.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("LATE"));
+
+        mockMvc.perform(get("/api/v1/classes/" + ownedClass.getId() + "/attendance/history")
+                        .param("days", "7")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.date == '" + targetDate + "')].late").value(1));
+    }
+
+    @Test
+    void qrCheckInRejectsUnknownAndInactiveAndPreventsDuplicates() throws Exception {
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"qrCode\":\"UNKNOWN-CODE\"}"))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"qrCode\":\"" + inactiveStudent.getQrCode() + "\"}"))
+                .andExpect(status().isNotFound());
+
+        LocalDate scanDate = LocalDate.now().minusDays(3);
+        String body = "{\"qrCode\":\"" + activeStudent.getQrCode() + "\",\"date\":\"" + scanDate + "\"}";
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alreadyMarked").value(false));
+
+        mockMvc.perform(post("/api/v1/classes/" + ownedClass.getId() + "/attendance/qr-checkin")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.alreadyMarked").value(true))
+                .andExpect(jsonPath("$.summary.present").value(1));
+    }
 }

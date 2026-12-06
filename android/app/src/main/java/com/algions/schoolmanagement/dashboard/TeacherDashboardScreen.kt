@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,15 +120,22 @@ fun TeacherDashboardScreen(
     onLogoutClick: () -> Unit = {},
 ) {
     val state by repository.dashboardState.collectAsState()
-    var selectedTab by remember { mutableStateOf(DashboardTab.HOME) }
+    var selectedTab by rememberSaveable { mutableStateOf(DashboardTab.HOME) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    // Interactive Dialog States
-    var selectedClassForDetails by remember { mutableStateOf<AssignedClass?>(null) }
-    var showMarkAttendanceFlow by remember { mutableStateOf(false) }
-    var markAttendanceInitialClass by remember { mutableStateOf<AssignedClass?>(null) }
-    var isAttendanceHistoryDialogOpen by remember { mutableStateOf(false) }
+    // Interactive Dialog States (persisted across configuration changes)
+    var selectedClassForDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showMarkAttendanceFlow by rememberSaveable { mutableStateOf(false) }
+    var markAttendanceInitialClassId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isAttendanceHistoryDialogOpen by rememberSaveable { mutableStateOf(false) }
+
+    val selectedClassForDetails = selectedClassForDetailsId?.let { id ->
+        state.classes.find { it.id == id }
+    }
+    val markAttendanceInitialClass = markAttendanceInitialClassId?.let { id ->
+        state.classes.find { it.id == id }
+    }
 
     var isRefreshing by remember { mutableStateOf(true) }
     var refreshError by remember { mutableStateOf<String?>(null) }
@@ -159,7 +167,7 @@ fun TeacherDashboardScreen(
     }
 
     fun openMarkAttendance(initialClass: AssignedClass?) {
-        markAttendanceInitialClass = initialClass
+        markAttendanceInitialClassId = initialClass?.id
         showMarkAttendanceFlow = true
     }
 
@@ -198,70 +206,75 @@ fun TeacherDashboardScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
             if (isRefreshing && state.classes.isEmpty()) {
-                androidx.compose.material3.CircularProgressIndicator(color = AlgionsNavy)
-            }
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(color = AlgionsNavy)
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 640.dp),
+                ) {
+                    when (selectedTab) {
+                        DashboardTab.HOME -> {
+                            DashboardHomeContent(
+                                state = state,
+                                onViewClass = { assignedClass ->
+                                    selectedClassForDetailsId = assignedClass.id
+                                },
+                                onMarkAttendance = {
+                                    openMarkAttendance(null)
+                                },
+                                onAttendanceHistory = {
+                                    isAttendanceHistoryDialogOpen = true
+                                },
+                                onNoticeClick = { notice ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Notice: ${notice.title}")
+                                    }
+                                },
+                                onNotificationClick = {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("All caught up — no new notifications")
+                                    }
+                                },
+                            )
+                        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 640.dp),
-            ) {
-                when (selectedTab) {
-                    DashboardTab.HOME -> {
-                        DashboardHomeContent(
-                            state = state,
-                            onViewClass = { assignedClass ->
-                                selectedClassForDetails = assignedClass
-                            },
-                            onMarkAttendance = {
-                                openMarkAttendance(null)
-                            },
-                            onAttendanceHistory = {
-                                isAttendanceHistoryDialogOpen = true
-                            },
-                            onNoticeClick = { notice ->
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Notice: ${notice.title}")
-                                }
-                            },
-                            onNotificationClick = {
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("All caught up — no new notifications")
-                                }
-                            },
-                        )
-                    }
+                        DashboardTab.CLASSES -> {
+                            ClassesTabContent(
+                                classes = state.classes,
+                                onViewClass = { assignedClass ->
+                                    selectedClassForDetailsId = assignedClass.id
+                                },
+                            )
+                        }
 
-                    DashboardTab.CLASSES -> {
-                        ClassesTabContent(
-                            classes = state.classes,
-                            onViewClass = { assignedClass ->
-                                selectedClassForDetails = assignedClass
-                            },
-                        )
-                    }
+                        DashboardTab.ATTENDANCE -> {
+                            AttendanceTabContent(
+                                attendance = state.attendance,
+                                classes = state.classes,
+                                onMarkAttendanceClick = {
+                                    openMarkAttendance(null)
+                                },
+                                onHistoryClick = {
+                                    isAttendanceHistoryDialogOpen = true
+                                },
+                                onClassClick = { assignedClass ->
+                                    selectedClassForDetailsId = assignedClass.id
+                                },
+                            )
+                        }
 
-                    DashboardTab.ATTENDANCE -> {
-                        AttendanceTabContent(
-                            attendance = state.attendance,
-                            classes = state.classes,
-                            onMarkAttendanceClick = {
-                                openMarkAttendance(null)
-                            },
-                            onHistoryClick = {
-                                isAttendanceHistoryDialogOpen = true
-                            },
-                            onClassClick = { assignedClass ->
-                                selectedClassForDetails = assignedClass
-                            },
-                        )
-                    }
-
-                    DashboardTab.PROFILE -> {
-                        ProfileTabContent(
-                            profile = state.profile,
-                            onLogoutClick = onLogoutClick,
-                        )
+                        DashboardTab.PROFILE -> {
+                            ProfileTabContent(
+                                profile = state.profile,
+                                onLogoutClick = onLogoutClick,
+                            )
+                        }
                     }
                 }
             }
@@ -274,9 +287,9 @@ fun TeacherDashboardScreen(
         ClassDetailsDialog(
             assignedClass = assignedClass,
             roster = roster,
-            onDismiss = { selectedClassForDetails = null },
+            onDismiss = { selectedClassForDetailsId = null },
             onMarkAttendanceClick = {
-                selectedClassForDetails = null
+                selectedClassForDetailsId = null
                 openMarkAttendance(assignedClass)
             },
         )
@@ -369,8 +382,8 @@ private fun DashboardHomeContent(
 @Composable
 fun DashboardHeaderSection(
     profile: TeacherProfile,
-    onNotificationClick: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onNotificationClick: () -> Unit = {},
 ) {
     Box(
         modifier = modifier
@@ -464,8 +477,16 @@ fun DashboardHeaderSection(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            val hour = java.time.LocalTime.now().hour
+            val greeting = when {
+                hour < 12 -> "Good morning"
+                hour < 17 -> "Good afternoon"
+                else -> "Good evening"
+            }
+            val displayName = profile.displayName.ifBlank { "Teacher" }
+
             Text(
-                text = "Good morning, Teacher!",
+                text = "$greeting, $displayName!",
                 color = AlgionsNavyDark,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
