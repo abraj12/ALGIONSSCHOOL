@@ -201,6 +201,8 @@ data class SchoolNotice(
     val dateText: String,
     val summary: String,
     val isImportant: Boolean = false,
+    val fullMessage: String = summary,
+    val sourceLabel: String = "School Administration",
 )
 
 /**
@@ -247,4 +249,5 @@ data class DashboardUiState(
     val attendance: AttendanceSummaryState,
     val notices: List<SchoolNotice>,
     val history: List<AttendanceHistoryRecord> = emptyList(),
+    val noticesErrorMessage: String? = null,
 )

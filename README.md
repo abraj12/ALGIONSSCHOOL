@@ -43,6 +43,12 @@ business data anywhere in the UI.
   confirmed; a submission failure keeps the teacher on the review screen
   with the real error instead of a false "done."
 
+**Notifications & School Notices (FCM Showcase)**
+- Header bell badge and **Notifications Centre** (`All` / `Unread` filters, mark read / mark all read, detail view, and Android system notification deep linking).
+- Real backend **School Notices** feed (`/api/v1/notices`) with full-text detail modal and retryable error states (no static mock notices in the production repository).
+- Firebase Cloud Messaging (FCM) push integration targeted via **Firebase Installation IDs (FIDs)**, Android 13+ runtime permission handling, and per-category push preferences.
+- Optional **Showcase Demo Tools** (when `APP_SHOWCASE_MODE=true`): test push trigger, on-demand class reminder, and showcase announcement composer targeted strictly to the signed-in teacher.
+
 **Reliability & UX**
 - Full-screen offline state when the device itself has no internet,
   separate from backend errors (which show inline with Retry).
@@ -81,9 +87,13 @@ flowchart TB
         CTRL["Controllers\nAuth · Class · Attendance"]
         SVC["Services\nownership checks,\nbusiness rules"]
         REPOJ["Spring Data JPA\nRepositories"]
-        DB[("H2 (in-memory)\nTeacher · SchoolClass\nClassSchedule · Student\nAttendance")]
+        DB[("PostgreSQL (Neon) / H2 (dev)\nTeacher · SchoolClass · Student\nAttendance · Notification\nSchoolNotice · DeviceInstallation")]
         SEC --> CTRL --> SVC --> REPOJ --> DB
     end
+
+    FCM["Firebase Cloud Messaging\n(HTTP v1 via FID)"]
+    SVC -. "Optional push dispatch" .-> FCM
+    FCM -. "Push + Deep Link" .-> UI
 
     NET -- "HTTPS + Bearer JWT" --> SEC
 ```
@@ -112,7 +122,8 @@ flowchart TB
 | Secure storage | AndroidX Security-Crypto (`EncryptedSharedPreferences`) |
 | Backend | Java 21, Spring Boot 4, Spring Web MVC |
 | Auth | Spring Security (stateless), JWT (`jjwt`) |
-| Persistence | Spring Data JPA, Hibernate, H2 (in-memory) |
+| Notifications | Firebase Cloud Messaging (FID), Firebase Admin Java SDK, WorkManager |
+| Persistence | Spring Data JPA, Hibernate, PostgreSQL (Neon) / H2 (dev) |
 | Deployment | Docker, Render (free tier) |
 
 ---
@@ -123,9 +134,10 @@ flowchart TB
 algions-school-management/
 ├── android/                          Kotlin + Jetpack Compose app
 │   └── app/src/main/java/com/algions/schoolmanagement/
-│       ├── MainActivity.kt           App root: auth state, offline gate
-│       ├── auth/TokenStore.kt        Encrypted JWT + session storage
+│       ├── MainActivity.kt           App root: auth state, permission flow, deep links
+│       ├── auth/TokenStore.kt        Encrypted JWT + FID sync storage
 │       ├── network/                  Retrofit API, DTOs, connectivity check
+│       ├── notifications/            FCM service, FID sync worker, Inbox, Settings, Showcase UI
 │       └── dashboard/
 │           ├── TeacherDashboardScreen.kt   Home · Classes · Attendance · Profile
 │           ├── DashboardModels.kt          UI models, timetable/status logic
@@ -135,13 +147,13 @@ algions-school-management/
 │
 └── backend/                           Spring Boot REST API
     └── src/main/java/com/algions/backend/
-        ├── controller/                Auth, Class, Attendance endpoints
-        ├── service/                   Business logic + ownership checks
-        ├── entity/                    Teacher, SchoolClass, ClassSchedule,
-        │                              Student, Attendance (JPA)
+        ├── controller/                Auth, Class, Attendance, Device, Notification, Notice, Showcase
+        ├── service/                   Ownership checks, attendance events, FCM dispatch, showcase seeder
+        ├── entity/                    Teacher, SchoolClass, ClassSchedule, Student, Attendance,
+        │                              DeviceInstallation, Notification, SchoolNotice, NotificationPreference
         ├── repository/                Spring Data JPA repositories
         ├── security/                  JWT filter + token service
-        └── config/                    SecurityConfig, API error handling
+        └── config/                    SecurityConfig, FirebaseAdminConfig, API error handling
 ```
 
 ---
@@ -160,11 +172,11 @@ deployment steps.
 
 ### Android
 Start the local backend above, then open `android/` in Android Studio and
-run it. `API_BASE_URL` in
-`android/app/src/main/java/com/algions/schoolmanagement/network/ApiClient.kt`
-defaults to `http://10.0.2.2:8080/` for the Android emulator. For a physical
-device or remote server, update `API_BASE_URL` to your machine's LAN IP or
-deployed HTTPS URL.
+run it. Debug builds connect to `http://10.0.2.2:8080/` (override via
+`-PdevApiBaseUrl=...`), and release builds connect to
+`https://algions-school-backend.onrender.com/`. See
+[`docs/FCM_SHOWCASE_SETUP.md`](docs/FCM_SHOWCASE_SETUP.md) for adding
+`android/app/google-services.json` and Firebase Admin credentials on Render.
 
 ---
 
@@ -181,6 +193,11 @@ All endpoints except `/api/v1/health` and `/api/v1/auth/login` require
 | `POST` | `/api/v1/classes/{classId}/attendance` | Submit manual attendance records |
 | `POST` | `/api/v1/classes/{classId}/attendance/qr-checkin` | Mark a student present by QR code |
 | `GET` | `/api/v1/classes/{classId}/attendance/history` | Recent daily attendance summaries |
+| `POST` / `DELETE` | `/api/v1/devices/fcm-installations` | Register or unregister Firebase Installation ID (FID) |
+| `GET` / `PATCH` | `/api/v1/notifications`, `.../read`, `.../read-all` | Teacher notification inbox and read-state controls |
+| `GET` / `PUT` | `/api/v1/notifications/preferences` | Per-category push alert preferences |
+| `GET` | `/api/v1/notices`, `/api/v1/notices/{noticeId}` | Teacher-scoped school notices and details |
+| `GET` / `POST` | `/api/v1/showcase/...` | Authenticated self-targeted showcase test push & announcement tools |
 
 Full request/response shapes are documented in
 [`backend/README.md`](backend/README.md).
@@ -206,9 +223,7 @@ Full request/response shapes are documented in
 
 ## Known limitations
 
-- H2 is in-memory, so backend data resets whenever the service restarts
-  (demo data reseeds automatically — fine for a demo, not for production).
-- School notices are static demo content on the client; there's no
-  notices API yet.
-- If deployed on Render's free tier, the instance spins down after inactivity;
-  the first request after a while can take up to ~50 seconds to wake it back up.
+- Default backend host: debug builds target `http://10.0.2.2:8080/` (overridable via `-PdevApiBaseUrl`); release builds target `https://algions-school-backend.onrender.com/`.
+- Real FCM push delivery requires `android/app/google-services.json` from your Firebase Console project and `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64` + `FIREBASE_ENABLED=true` on Render (see [`docs/FCM_SHOWCASE_SETUP.md`](docs/FCM_SHOWCASE_SETUP.md)). Without Firebase keys, the in-app inbox and notices continue operating without push delivery.
+- Showcase announcement and test-push controls are strictly self-targeted to the signed-in teacher account (no multi-tenant admin/parent portal).
+- If deployed on Render's free tier, the instance spins down after inactivity; the first request after idle takes several seconds to wake up.

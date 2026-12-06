@@ -18,6 +18,7 @@ import com.algions.backend.repository.StudentRepository;
 import com.algions.backend.repository.TeacherRepository;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ public class AttendanceService {
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
     private final AttendanceRepository attendanceRepository;
+    private final ApplicationEventPublisher eventPublisher;
     private final ZoneId schoolZone;
 
     public AttendanceService(
@@ -47,12 +49,14 @@ public class AttendanceService {
             StudentRepository studentRepository,
             TeacherRepository teacherRepository,
             AttendanceRepository attendanceRepository,
+            ApplicationEventPublisher eventPublisher,
             @Value("${app.timezone:Asia/Kolkata}") String timezone) {
 
         this.schoolClassRepository = schoolClassRepository;
         this.studentRepository = studentRepository;
         this.teacherRepository = teacherRepository;
         this.attendanceRepository = attendanceRepository;
+        this.eventPublisher = eventPublisher;
         this.schoolZone = ZoneId.of(timezone);
     }
 
@@ -129,7 +133,20 @@ public class AttendanceService {
             upsertAttendance(student, date, record.status(), teacher);
         }
 
-        return buildSummary(schoolClass.getId(), date);
+        AttendanceSummaryResponse summary = buildSummary(schoolClass.getId(), date);
+        eventPublisher.publishEvent(new AttendanceNotificationEvents.ManualAttendanceSaved(
+                teacher.getId(),
+                schoolClass.getId(),
+                schoolClass.getGrade(),
+                schoolClass.getSection(),
+                schoolClass.getSubject(),
+                date,
+                summary.present(),
+                summary.absent(),
+                summary.late(),
+                summary.unmarked()
+        ));
+        return summary;
     }
 
     @Transactional
@@ -161,6 +178,18 @@ public class AttendanceService {
         attendance.setStatus(AttendanceStatus.PRESENT);
         attendance.setRecordedBy(teacher);
         attendance = attendanceRepository.save(attendance);
+
+        if (!alreadyMarked) {
+            eventPublisher.publishEvent(new AttendanceNotificationEvents.QrCheckInRecorded(
+                    teacher.getId(),
+                    schoolClass.getId(),
+                    schoolClass.getGrade(),
+                    schoolClass.getSection(),
+                    student.getId(),
+                    student.getName(),
+                    targetDate
+            ));
+        }
 
         return new QrCheckInResponse(
                 toResponse(student, attendance),

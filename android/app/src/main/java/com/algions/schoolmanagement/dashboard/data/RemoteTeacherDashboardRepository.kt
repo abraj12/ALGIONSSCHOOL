@@ -22,8 +22,10 @@ import com.algions.schoolmanagement.network.AttendanceSubmitRequest
 import com.algions.schoolmanagement.network.NetworkResult
 import com.algions.schoolmanagement.network.QrCheckInRequest
 import com.algions.schoolmanagement.network.ScheduleSlotDto
+import com.algions.schoolmanagement.network.SchoolNoticeDto
 import com.algions.schoolmanagement.network.StudentAttendanceDto
 import com.algions.schoolmanagement.network.safeApiCall
+import com.algions.schoolmanagement.notifications.NotificationTimestampFormatter
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -147,6 +149,18 @@ class RemoteTeacherDashboardRepository(
         val totalMarked = totalPresent + totalAbsent + totalLate
         val percentage = if (totalMarked > 0) (totalPresent.toFloat() / totalMarked) * 100f else 0f
 
+        var notices = emptyList<SchoolNotice>()
+        var noticesError: String? = null
+        when (val noticesResult = safeApiCall { api.getSchoolNotices() }) {
+            is NetworkResult.Success -> notices = noticesResult.data.map { it.toUiModel() }
+            is NetworkResult.Error -> {
+                if (noticesResult.isAuthExpired) {
+                    return NetworkResult.Error(noticesResult.message, isAuthExpired = true)
+                }
+                noticesError = noticesResult.message
+            }
+        }
+
         rosterCache = newRosterCache
         _dashboardState.value = DashboardUiState(
             profile = TeacherProfile(
@@ -173,11 +187,34 @@ class RemoteTeacherDashboardRepository(
                 unmarkedCount = totalUnmarked,
                 lastUpdatedTime = "Just now",
             ),
-            notices = demoNotices(),
+            notices = notices,
             history = historyRecords,
+            noticesErrorMessage = noticesError,
         )
 
         return NetworkResult.Success(Unit)
+    }
+
+    override suspend fun refreshNotices(): NetworkResult<Unit> {
+        return when (val noticesResult = safeApiCall { api.getSchoolNotices() }) {
+            is NetworkResult.Success -> {
+                _dashboardState.value = _dashboardState.value.copy(
+                    notices = noticesResult.data.map { it.toUiModel() },
+                    noticesErrorMessage = null,
+                )
+                NetworkResult.Success(Unit)
+            }
+            is NetworkResult.Error -> {
+                if (noticesResult.isAuthExpired) {
+                    return NetworkResult.Error(noticesResult.message, isAuthExpired = true)
+                }
+                _dashboardState.value = _dashboardState.value.copy(
+                    notices = emptyList(),
+                    noticesErrorMessage = noticesResult.message,
+                )
+                NetworkResult.Error(noticesResult.message, isAuthExpired = false)
+            }
+        }
     }
 
     override suspend fun getStudentAttendanceRecords(classId: String): NetworkResult<List<StudentAttendanceRecord>> {
@@ -282,38 +319,18 @@ class RemoteTeacherDashboardRepository(
             status = status,
         )
     }
-}
 
-/**
- * Static demo notices -- there's no notices backend yet, so these are
- * illustrative only and clearly not real school announcements.
- */
-private fun demoNotices(): List<SchoolNotice> = listOf(
-    SchoolNotice(
-        id = "NTC-01",
-        title = "Quarterly Parent-Teacher Meeting",
-        category = "Academic",
-        dateText = "This Friday • 10:00 AM",
-        summary = "Slots for parent consultations have been published on the staff portal.",
-        isImportant = true,
-    ),
-    SchoolNotice(
-        id = "NTC-02",
-        title = "Mid-Term Report Cards Due",
-        category = "Deadline",
-        dateText = "Next Monday",
-        summary = "Submit grade sheets for all assigned classes before the deadline.",
-        isImportant = true,
-    ),
-    SchoolNotice(
-        id = "NTC-03",
-        title = "Annual Sports Day",
-        category = "Activity",
-        dateText = "In 2 weeks",
-        summary = "Volunteer sign-up for event duties is open in the staff room.",
-        isImportant = false,
-    ),
-)
+    private fun SchoolNoticeDto.toUiModel(): SchoolNotice = SchoolNotice(
+        id = id,
+        title = title,
+        category = category,
+        dateText = NotificationTimestampFormatter.formatInstant(publishedAt),
+        summary = summary,
+        isImportant = important,
+        fullMessage = message,
+        sourceLabel = sourceLabel ?: "School Administration",
+    )
+}
 
 private fun emptyDashboardState(): DashboardUiState = DashboardUiState(
     profile = TeacherProfile(

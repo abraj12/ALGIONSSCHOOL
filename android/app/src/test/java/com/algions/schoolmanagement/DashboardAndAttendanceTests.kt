@@ -17,13 +17,25 @@ import com.algions.schoolmanagement.network.AttendanceHistoryItemDto
 import com.algions.schoolmanagement.network.AttendanceSubmitRequest
 import com.algions.schoolmanagement.network.AttendanceSummaryDto
 import com.algions.schoolmanagement.network.ClassDto
+import com.algions.schoolmanagement.network.CreateShowcaseNoticeRequest
+import com.algions.schoolmanagement.network.DeviceRegistrationResponse
 import com.algions.schoolmanagement.network.LoginRequest
 import com.algions.schoolmanagement.network.LoginResponse
 import com.algions.schoolmanagement.network.NetworkResult
+import com.algions.schoolmanagement.network.NotificationDto
+import com.algions.schoolmanagement.network.NotificationPageDto
+import com.algions.schoolmanagement.network.NotificationPreferencesDto
+import com.algions.schoolmanagement.network.OperationStatusDto
 import com.algions.schoolmanagement.network.QrCheckInRequest
 import com.algions.schoolmanagement.network.QrCheckInResponseDto
+import com.algions.schoolmanagement.network.RegisterInstallationRequest
 import com.algions.schoolmanagement.network.ScheduleSlotDto
+import com.algions.schoolmanagement.network.SchoolNoticeDto
+import com.algions.schoolmanagement.network.ShowcaseCapabilitiesDto
 import com.algions.schoolmanagement.network.StudentAttendanceDto
+import com.algions.schoolmanagement.network.UnregisterInstallationRequest
+import com.algions.schoolmanagement.network.UnreadCountDto
+import com.algions.schoolmanagement.network.UpdateNotificationPreferencesRequest
 import com.algions.schoolmanagement.network.safeApiCall
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -281,5 +293,35 @@ class DashboardAndAttendanceTests {
             error("unused")
         override suspend fun getHistory(classId: String, days: Int): Response<List<AttendanceHistoryItemDto>> =
             Response.success(emptyList())
+        override suspend fun registerInstallation(request: RegisterInstallationRequest): Response<DeviceRegistrationResponse> =
+            error("unused")
+        override suspend fun unregisterInstallation(request: UnregisterInstallationRequest): Response<OperationStatusDto> =
+            error("unused")
+        override suspend fun getNotifications(filter: String, page: Int, size: Int): Response<NotificationPageDto> =
+            error("unused")
+        override suspend fun getUnreadNotificationCount(): Response<UnreadCountDto> =
+            error("unused")
+        override suspend fun getNotification(notificationId: String): Response<NotificationDto> =
+            error("unused")
+        override suspend fun markNotificationRead(notificationId: String): Response<NotificationDto> =
+            error("unused")
+        override suspend fun markAllNotificationsRead(): Response<OperationStatusDto> =
+            error("unused")
+        override suspend fun getSchoolNotices(): Response<List<SchoolNoticeDto>> =
+            Response.success(emptyList())
+        override suspend fun getSchoolNotice(noticeId: String): Response<SchoolNoticeDto> =
+            error("unused")
+        override suspend fun getNotificationPreferences(): Response<NotificationPreferencesDto> =
+            error("unused")
+        override suspend fun updateNotificationPreferences(request: UpdateNotificationPreferencesRequest): Response<NotificationPreferencesDto> =
+            error("unused")
+        override suspend fun getShowcaseNotificationCapabilities(): Response<ShowcaseCapabilitiesDto> =
+            error("unused")
+        override suspend fun sendShowcaseTestPush(): Response<NotificationDto> =
+            error("unused")
+        override suspend fun sendShowcaseDemoReminder(): Response<NotificationDto> =
+            error("unused")
+        override suspend fun createShowcaseNotice(request: CreateShowcaseNoticeRequest): Response<SchoolNoticeDto> =
+            error("unused")
     }
 }

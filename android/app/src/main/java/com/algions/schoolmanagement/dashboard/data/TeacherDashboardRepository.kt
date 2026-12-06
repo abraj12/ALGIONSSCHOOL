@@ -36,6 +36,8 @@ interface TeacherDashboardRepository {
 
     suspend fun refresh(): NetworkResult<Unit>
 
+    suspend fun refreshNotices(): NetworkResult<Unit> = refresh()
+
     suspend fun getStudentAttendanceRecords(classId: String): NetworkResult<List<StudentAttendanceRecord>>
 
     suspend fun submitIndividualClassAttendance(

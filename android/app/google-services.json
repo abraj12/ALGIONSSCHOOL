@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "765557582539",
+    "project_id": "schooldemo-e63a2",
+    "storage_bucket": "schooldemo-e63a2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:765557582539:android:5f42798779925548c6c94e",
+        "android_client_info": {
+          "package_name": "com.algions.schoolmanagement"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBteQqkmh4sefQA587rUSI2m6qi6mRqweg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

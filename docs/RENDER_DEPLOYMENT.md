@@ -71,6 +71,9 @@ This guide explains how to deploy and maintain the **ALGIONS SCHOOL** Spring Boo
 | `BOOTSTRAP_TEACHER_NAME` | `sync: false` (Dashboard input) | Initial teacher display name. |
 | `APP_DEMO_DATA_ENABLED` | `"false"` | Disables `DemoDataSeeder` and demo fallback credentials in production. |
 | `APP_TIMEZONE` | `Asia/Kolkata` | School calendar timezone for attendance dates and history boundaries. |
+| `FIREBASE_ENABLED` | `"false"` (toggle `"true"` in Dashboard) | Enables Firebase Admin SDK once `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64` is configured. |
+| `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64` | `sync: false` (Dashboard secret) | Base64-encoded Firebase Admin service-account JSON kept strictly in memory (see [FCM Showcase Setup](FCM_SHOWCASE_SETUP.md)). |
+| `APP_SHOWCASE_MODE` | `"true"` | Enables showcase sample notice/notification seeding and authenticated self-targeted demo controls. |
 | `PORT` | Injected automatically by Render | Read by `server.port=${PORT:8080}` in `application.properties`. |
 
 ### How `JWT_SECRET` Works

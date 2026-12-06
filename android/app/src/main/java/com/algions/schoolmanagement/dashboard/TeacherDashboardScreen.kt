@@ -39,6 +39,8 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -86,6 +88,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.algions.schoolmanagement.dashboard.data.SyntheticDemoDashboardRepository
 import com.algions.schoolmanagement.dashboard.data.TeacherDashboardRepository
+import com.algions.schoolmanagement.notifications.NotificationCenterScreen
+import com.algions.schoolmanagement.notifications.NotificationCenterStateHolder
+import com.algions.schoolmanagement.notifications.NotificationPreferencesScreen
+import com.algions.schoolmanagement.notifications.SyntheticDemoNotificationRepository
 import com.algions.schoolmanagement.ui.theme.AlgionsSchoolManagementTheme
 import kotlinx.coroutines.launch
 
@@ -117,21 +123,42 @@ private val AlgionsAmberSoft = Color(0xFFFEF3C7)
 @Composable
 fun TeacherDashboardScreen(
     repository: TeacherDashboardRepository = remember { SyntheticDemoDashboardRepository() },
+    notificationStateHolder: NotificationCenterStateHolder? = null,
+    hasNotificationPermission: Boolean = true,
+    isFcmClientConfigured: Boolean = false,
+    pendingDeepLinkOpenNotifications: Boolean = false,
+    pendingDeepLinkNotificationId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    onRequestPermissionOrSettings: () -> Unit = {},
     onLogoutClick: () -> Unit = {},
 ) {
     val state by repository.dashboardState.collectAsState()
     var selectedTab by rememberSaveable { mutableStateOf(DashboardTab.HOME) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val activeNotificationHolder = notificationStateHolder ?: remember(coroutineScope) {
+        NotificationCenterStateHolder(
+            repository = SyntheticDemoNotificationRepository(),
+            scope = coroutineScope,
+            onAuthExpired = onLogoutClick,
+        )
+    }
+    val notificationState = activeNotificationHolder.state
 
     // Interactive Dialog States (persisted across configuration changes)
     var selectedClassForDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedNoticeForDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
     var showMarkAttendanceFlow by rememberSaveable { mutableStateOf(false) }
     var markAttendanceInitialClassId by rememberSaveable { mutableStateOf<String?>(null) }
     var isAttendanceHistoryDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var showNotificationCenter by rememberSaveable { mutableStateOf(false) }
+    var showNotificationSettings by rememberSaveable { mutableStateOf(false) }
 
     val selectedClassForDetails = selectedClassForDetailsId?.let { id ->
         state.classes.find { it.id == id }
+    }
+    val selectedNoticeForDetails = selectedNoticeForDetailsId?.let { id ->
+        state.notices.find { it.id == id }
     }
     val markAttendanceInitialClass = markAttendanceInitialClassId?.let { id ->
         state.classes.find { it.id == id }
@@ -153,10 +180,28 @@ fun TeacherDashboardScreen(
                 refreshError = result.message
             }
         }
+        activeNotificationHolder.refreshUnreadCount()
         isRefreshing = false
     }
 
-    LaunchedEffect(Unit) { refreshDashboard() }
+    LaunchedEffect(Unit) {
+        refreshDashboard()
+        activeNotificationHolder.loadCapabilitiesAndPreferences()
+    }
+
+    LaunchedEffect(pendingDeepLinkOpenNotifications, pendingDeepLinkNotificationId) {
+        if (pendingDeepLinkOpenNotifications || !pendingDeepLinkNotificationId.isNullOrBlank()) {
+            showMarkAttendanceFlow = false
+            showNotificationSettings = false
+            showNotificationCenter = true
+            if (!pendingDeepLinkNotificationId.isNullOrBlank()) {
+                activeNotificationHolder.openNotification(pendingDeepLinkNotificationId)
+            } else {
+                activeNotificationHolder.loadInbox(showLoading = true)
+            }
+            onDeepLinkConsumed()
+        }
+    }
 
     LaunchedEffect(refreshError) {
         val message = refreshError ?: return@LaunchedEffect
@@ -183,6 +228,32 @@ fun TeacherDashboardScreen(
             },
             onAttendanceSubmitted = {
                 coroutineScope.launch { refreshDashboard() }
+            },
+        )
+        return
+    }
+
+    if (showNotificationSettings) {
+        NotificationPreferencesScreen(
+            stateHolder = activeNotificationHolder,
+            hasNotificationPermission = hasNotificationPermission,
+            isFcmClientConfigured = isFcmClientConfigured,
+            onOpenSystemSettings = onRequestPermissionOrSettings,
+            onBack = { showNotificationSettings = false },
+        )
+        return
+    }
+
+    if (showNotificationCenter) {
+        NotificationCenterScreen(
+            stateHolder = activeNotificationHolder,
+            hasNotificationPermission = hasNotificationPermission,
+            isFcmClientConfigured = isFcmClientConfigured,
+            onOpenSettings = { showNotificationSettings = true },
+            onRequestPermissionOrSettings = onRequestPermissionOrSettings,
+            onBack = {
+                showNotificationCenter = false
+                activeNotificationHolder.refreshUnreadCount()
             },
         )
         return
@@ -222,6 +293,7 @@ fun TeacherDashboardScreen(
                         DashboardTab.HOME -> {
                             DashboardHomeContent(
                                 state = state,
+                                unreadNotificationCount = notificationState.unreadCount,
                                 onViewClass = { assignedClass ->
                                     selectedClassForDetailsId = assignedClass.id
                                 },
@@ -232,14 +304,18 @@ fun TeacherDashboardScreen(
                                     isAttendanceHistoryDialogOpen = true
                                 },
                                 onNoticeClick = { notice ->
+                                    selectedNoticeForDetailsId = notice.id
+                                },
+                                onRetryNotices = {
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Notice: ${notice.title}")
+                                        val res = repository.refreshNotices()
+                                        if (res is com.algions.schoolmanagement.network.NetworkResult.Error && res.isAuthExpired) {
+                                            onLogoutClick()
+                                        }
                                     }
                                 },
                                 onNotificationClick = {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("All caught up — no new notifications")
-                                    }
+                                    showNotificationCenter = true
                                 },
                             )
                         }
@@ -272,6 +348,9 @@ fun TeacherDashboardScreen(
                         DashboardTab.PROFILE -> {
                             ProfileTabContent(
                                 profile = state.profile,
+                                pushEnabled = notificationState.preferences.pushEnabled && hasNotificationPermission,
+                                onOpenNotificationSettings = { showNotificationSettings = true },
+                                onOpenNotificationsInbox = { showNotificationCenter = true },
                                 onLogoutClick = onLogoutClick,
                             )
                         }
@@ -303,6 +382,14 @@ fun TeacherDashboardScreen(
             onDismiss = { isAttendanceHistoryDialogOpen = false },
         )
     }
+
+    // Modal 3: School Notice Detail Dialog
+    selectedNoticeForDetails?.let { notice ->
+        SchoolNoticeDetailDialog(
+            notice = notice,
+            onDismiss = { selectedNoticeForDetailsId = null },
+        )
+    }
 }
 
 /**
@@ -312,10 +399,12 @@ fun TeacherDashboardScreen(
 @Composable
 private fun DashboardHomeContent(
     state: DashboardUiState,
+    unreadNotificationCount: Long,
     onViewClass: (AssignedClass) -> Unit,
     onMarkAttendance: () -> Unit,
     onAttendanceHistory: () -> Unit,
     onNoticeClick: (SchoolNotice) -> Unit,
+    onRetryNotices: () -> Unit,
     onNotificationClick: () -> Unit,
 ) {
     LazyColumn(
@@ -326,6 +415,7 @@ private fun DashboardHomeContent(
         item {
             DashboardHeaderSection(
                 profile = state.profile,
+                unreadNotificationCount = unreadNotificationCount,
                 onNotificationClick = onNotificationClick,
             )
         }
@@ -371,6 +461,8 @@ private fun DashboardHomeContent(
                 notices = state.notices,
                 onNoticeClick = onNoticeClick,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                errorMessage = state.noticesErrorMessage,
+                onRetry = onRetryNotices,
             )
         }
     }
@@ -383,6 +475,7 @@ private fun DashboardHomeContent(
 fun DashboardHeaderSection(
     profile: TeacherProfile,
     modifier: Modifier = Modifier,
+    unreadNotificationCount: Long = 0L,
     onNotificationClick: () -> Unit = {},
 ) {
     Box(
@@ -447,12 +540,29 @@ fun DashboardHeaderSection(
                             .background(Color.White, CircleShape)
                             .border(1.dp, AlgionsBorder, CircleShape),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = "Notifications",
-                            tint = AlgionsNavy,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotificationCount > 0L) {
+                                    Badge(
+                                        containerColor = AlgionsPinkAccent,
+                                        contentColor = Color.White,
+                                    ) {
+                                        Text(
+                                            text = if (unreadNotificationCount > 99L) "99+" else unreadNotificationCount.toString(),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = "Notifications",
+                                tint = AlgionsNavy,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -1124,6 +1234,8 @@ fun SchoolNoticesSection(
     notices: List<SchoolNotice>,
     onNoticeClick: (SchoolNotice) -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
+    onRetry: () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -1173,17 +1285,54 @@ fun SchoolNoticesSection(
             ),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                notices.forEachIndexed { index, notice ->
-                    NoticeItemRow(
-                        notice = notice,
-                        onClick = { onNoticeClick(notice) },
-                    )
-                    if (index < notices.lastIndex) {
-                        HorizontalDivider(
-                            color = AlgionsBorder,
-                            thickness = 0.8.dp,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                when {
+                    errorMessage != null && notices.isEmpty() -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = errorMessage,
+                                color = AlgionsPinkAccent,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onRetry) {
+                                Text(
+                                    text = "Retry",
+                                    color = AlgionsNavy,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    notices.isEmpty() -> {
+                        Text(
+                            text = "No active school notices yet.",
+                            color = AlgionsSlate,
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.padding(16.dp),
                         )
+                    }
+
+                    else -> {
+                        notices.forEachIndexed { index, notice ->
+                            NoticeItemRow(
+                                notice = notice,
+                                onClick = { onNoticeClick(notice) },
+                            )
+                            if (index < notices.lastIndex) {
+                                HorizontalDivider(
+                                    color = AlgionsBorder,
+                                    thickness = 0.8.dp,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1534,10 +1683,11 @@ private fun AttendanceTabContent(
 @Composable
 private fun ProfileTabContent(
     profile: TeacherProfile,
+    pushEnabled: Boolean,
+    onOpenNotificationSettings: () -> Unit,
+    onOpenNotificationsInbox: () -> Unit,
     onLogoutClick: () -> Unit,
 ) {
-    var notificationEnabled by remember { mutableStateOf(true) }
-    var classAlertsEnabled by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -1625,7 +1775,7 @@ private fun ProfileTabContent(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "PREFERENCES",
+                    text = "NOTIFICATIONS & PREFERENCES",
                     color = AlgionsSlate,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -1634,46 +1784,55 @@ private fun ProfileTabContent(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNotificationsInbox)
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Daily Roll-Call Reminders",
+                        text = "Notifications Inbox",
                         color = AlgionsNavy,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    Switch(
-                        checked = notificationEnabled,
-                        onCheckedChange = { notificationEnabled = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = AlgionsNavy,
-                        ),
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = AlgionsSlate,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
                 HorizontalDivider(color = AlgionsBorder, modifier = Modifier.padding(vertical = 8.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNotificationSettings)
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "School Announcement Alerts",
-                        color = AlgionsNavy,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Switch(
-                        checked = classAlertsEnabled,
-                        onCheckedChange = { classAlertsEnabled = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = AlgionsNavy,
-                        ),
+                    Column {
+                        Text(
+                            text = "Push & Alert Settings",
+                            color = AlgionsNavy,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = if (pushEnabled) "Device push alerts enabled" else "Device push alerts off",
+                            color = AlgionsSlate,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = AlgionsSlate,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -2124,6 +2283,115 @@ private fun AttendanceHistoryDialog(
                         }
                     }
                 }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = AlgionsNavy),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(text = "Close", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SchoolNoticeDetailDialog(
+    notice: SchoolNotice,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "School Notice",
+                    color = AlgionsNavy,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = AlgionsSlate,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                if (notice.isImportant) AlgionsPinkSoft else AlgionsPastelBlue,
+                                RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = notice.category,
+                            color = if (notice.isImportant) AlgionsPinkAccent else AlgionsNavy,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (notice.isImportant) {
+                        Box(
+                            modifier = Modifier
+                                .background(AlgionsPinkSoft, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "Important",
+                                color = AlgionsPinkAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = notice.title,
+                    color = AlgionsNavyDark,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = "${notice.dateText} • ${notice.sourceLabel}",
+                    color = AlgionsSlate,
+                    fontSize = 12.sp,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = notice.fullMessage.ifBlank { notice.summary },
+                    color = AlgionsTextPrimary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                )
             }
         },
         confirmButton = {
